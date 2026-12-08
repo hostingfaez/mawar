@@ -1,0 +1,833 @@
+/* ============================================================
+   Blok Mawar — 3D Floor Plan  (three.js)
+   ============================================================ */
+
+import * as THREE from "three";
+import { OrbitControls } from "../vendor/OrbitControls.js";
+import { FLOORS, TYPE_META } from "./data.js";
+import { createBuilder, furnishRoom, buildStair } from "./furniture.js";
+import { WalkController } from "./walk.js";
+
+/* ---------- dom ---------- */
+const stage = document.getElementById("stage");
+const stageCanvas = document.getElementById("stageCanvas");
+const labelsEl = document.getElementById("labels");
+const badgeEl = document.getElementById("stageBadge");
+const floorTabsEl = document.getElementById("floorTabs");
+const statsBarEl = document.getElementById("statsBar");
+const legendEl = document.getElementById("legendItems");
+const panelBody = document.getElementById("panelBody");
+const sidePanel = document.getElementById("sidePanel");
+
+/* ---------- world mapping ----------
+ * Survey coordinates are pixels on the 1376x768 plan drawings.
+ * All floors share one global frame so the building never shifts
+ * when switching storeys. Building is 70m x 35m per the report.   */
+
+const BOUNDS = (function () {
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  FLOORS.forEach(function (f) {
+    f.rooms.forEach(function (r) {
+      x1 = Math.min(x1, r.x[0]);
+      y1 = Math.min(y1, r.x[1]);
+      x2 = Math.max(x2, r.x[2]);
+      y2 = Math.max(y2, r.x[3]);
+    });
+  });
+  return { x1: x1, y1: y1, x2: x2, y2: y2 };
+})();
+
+const SX = 70 / (BOUNDS.x2 - BOUNDS.x1);   // px -> metres (width)
+const SY = 35 / (BOUNDS.y2 - BOUNDS.y1);   // px -> metres (depth)
+
+function wx(px) { return (px - BOUNDS.x1) * SX - 35; }   // -35 .. +35
+function wz(py) { return (py - BOUNDS.y1) * SY - 17.5; } // -17.5 .. +17.5
+
+/* ---------- constants ---------- */
+const SLAB_TOP = 0;
+const PLATE_H = 0.3;
+const WALL_H = 2.4;
+const WALL_T = 0.14;
+const TOP = PLATE_H + WALL_H;      // 2.7
+const LABEL_Y = TOP + 0.55;
+
+/* ---------- three basics ---------- */
+let renderer, scene, camera, controls, raycaster;
+const mouse = new THREE.Vector2();
+let floorGroup = null;
+let pickMeshes = [];
+let roomObjs = {};          // id -> { plate, volume, edges, walls, label, color }
+let hoveredId = null;
+let activeId = null;
+let currentFloor = FLOORS[0];
+let webglOk = true;
+let ceilingMesh = null;     // shown only while walking inside
+let walkLight = null;
+let walk = null;            // first-person controller
+let mode = "orbit";         // "orbit" | "walk"
+
+function initGL() {
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+  } catch (e) {
+    webglOk = false;
+    showFallback();
+    return false;
+  }
+  if (!renderer.getContext()) {
+    webglOk = false;
+    showFallback();
+    return false;
+  }
+
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(stage.clientWidth, stage.clientHeight);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.06;
+  stageCanvas.appendChild(renderer.domElement);
+
+  scene = new THREE.Scene();
+
+  camera = new THREE.PerspectiveCamera(42, stage.clientWidth / stage.clientHeight, 0.5, 600);
+  camera.position.set(44, 62, 52);
+
+  controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.07;
+  controls.minDistance = 16;
+  controls.maxDistance = 150;
+  controls.maxPolarAngle = Math.PI / 2 - 0.07;   // stay above the floor
+  controls.target.set(0, 1.4, 0);
+  controls.autoRotateSpeed = 0.7;
+  controls.update();
+
+  raycaster = new THREE.Raycaster();
+
+  /* lights */
+  scene.add(new THREE.HemisphereLight(0xcfe2ff, 0x0a1220, 0.95));
+  const key = new THREE.DirectionalLight(0xffffff, 1.25);
+  key.position.set(45, 70, 35);
+  scene.add(key);
+  const fill = new THREE.DirectionalLight(0x8fbaff, 0.45);
+  fill.position.set(-50, 30, -40);
+  scene.add(fill);
+
+  /* base slab under the whole footprint */
+  const slabW = 70 + 2.4;
+  const slabD = 35 + 2.4;
+  const slab = new THREE.Mesh(
+    new THREE.BoxGeometry(slabW, 0.5, slabD),
+    new THREE.MeshStandardMaterial({ color: 0xdfe3e9, roughness: 0.9, metalness: 0.02 })
+  );
+  slab.position.y = -0.25;
+  scene.add(slab);
+
+  /* subtle ground grid */
+  const grid = new THREE.GridHelper(160, 32, 0xc9d0da, 0xe3e7ed);
+  grid.material.transparent = true;
+  grid.material.opacity = 0.7;
+  grid.position.y = -0.5;
+  scene.add(grid);
+
+  /* thin outline of the building footprint */
+  const foot = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(70, 0.02, 35)),
+    new THREE.LineBasicMaterial({ color: 0x8a93a1, transparent: true, opacity: 0.8 })
+  );
+  foot.position.y = SLAB_TOP + 0.02;
+  scene.add(foot);
+
+  /* ceiling — visible only while walking inside so the orbit view
+     of the floor plan stays open from above. Unlit so the underside
+     stays bright instead of picking up the dark hemisphere floor colour */
+  ceilingMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(70 + 2.4, 0.16, 35 + 2.4),
+    new THREE.MeshBasicMaterial({ color: 0xd9e0e9 })
+  );
+  ceilingMesh.position.y = TOP + 0.08;
+  ceilingMesh.visible = false;
+  scene.add(ceilingMesh);
+
+  /* soft light that travels with the walker, so interiors read well
+     even with the ceiling closed overhead */
+  walkLight = new THREE.PointLight(0xfff2e2, 0, 46, 1.15);
+  walkLight.position.set(0, TOP - 0.35, 0);
+  scene.add(walkLight);
+
+  return true;
+}
+
+function showFallback() {
+  stage.innerHTML =
+    '<div class="stage-fallback"><div><b>3D view unavailable</b>' +
+    "This browser could not start WebGL. The floor plan data is still available in the " +
+    "room details panel — pick a floor above.</div></div>";
+}
+
+/* ---------- geometry builders ---------- */
+
+/* Cut doorways out of a wall run.
+ * `axis` runs from `a` to `b`; doors are [pos, width] in world units. */
+function wallSegments(a, b, doors) {
+  const cuts = [];
+  (doors || []).forEach(function (d) {
+    const c = a + (b - a) * d[0];
+    const half = (d[1] || 1.5) / 2;
+    cuts.push([c - half, c + half]);
+  });
+  cuts.sort(function (p, q) { return p[0] - q[0]; });
+
+  const out = [];
+  let cur = a;
+  cuts.forEach(function (c) {
+    if (c[1] <= cur) return;
+    if (c[0] > cur) out.push([cur, Math.min(c[0], b)]);
+    cur = Math.max(cur, c[1]);
+  });
+  if (cur < b) out.push([cur, b]);
+  return out.filter(function (s) { return s[1] - s[0] > 0.18; });
+}
+
+/* Build the four perimeter walls of a rect, minus any doorways.
+ * doors: { n:[[frac,width]], s:[...], e:[...], w:[...] }
+ * Returns the wall AABBs so the walkthrough can collide with them. */
+function buildWalls(group, rect, doors, mat) {
+  const x1 = rect.x1, z1 = rect.z1, x2 = rect.x2, z2 = rect.z2;
+  const w = x2 - x1, d = z2 - z1;
+  const hy = PLATE_H + WALL_H / 2;
+  const T = WALL_T;
+  const colliders = [];
+
+  function doorList(side) {
+    return (doors && doors[side] || []).map(function (t) { return [t[0], t[1]]; });
+  }
+
+  /* north / south run along x */
+  [["n", z1 + T / 2], ["s", z2 - T / 2]].forEach(function (pair) {
+    const side = pair[0], z = pair[1];
+    wallSegments(x1, x2, doorList(side)).forEach(function (s) {
+      const len = s[1] - s[0];
+      const m = new THREE.Mesh(new THREE.BoxGeometry(len, WALL_H, T), mat);
+      m.position.set((s[0] + s[1]) / 2, hy, z);
+      m.userData.keepMat = true;
+      group.add(m);
+      colliders.push({
+        x1: s[0], z1: z - T / 2, x2: s[1], z2: z + T / 2,
+      });
+    });
+  });
+
+  /* west / east run along z */
+  [["w", x1 + T / 2], ["e", x2 - T / 2]].forEach(function (pair) {
+    const side = pair[0], x = pair[1];
+    wallSegments(z1, z2, doorList(side)).forEach(function (s) {
+      const len = s[1] - s[0];
+      const m = new THREE.Mesh(new THREE.BoxGeometry(T, WALL_H, len), mat);
+      m.position.set(x, hy, (s[0] + s[1]) / 2);
+      m.userData.keepMat = true;
+      group.add(m);
+      colliders.push({
+        x1: x - T / 2, z1: s[0], x2: x + T / 2, z2: s[1],
+      });
+    });
+  });
+
+  return colliders;
+}
+
+/* Shared wall material — created once, never disposed. */
+let WALL_MAT = null;
+function wallMat() {
+  if (!WALL_MAT) {
+    WALL_MAT = new THREE.MeshStandardMaterial({
+      color: 0xf2f5fa, roughness: 0.66, metalness: 0.03,
+      transparent: true, opacity: 0.9, side: THREE.DoubleSide,
+    });
+  }
+  return WALL_MAT;
+}
+
+/* Doors from the data: [["n",0.5,2.6], ...] -> { n:[[frac,w]] } */
+function parseDoors(list) {
+  if (!list) return null;
+  const out = {};
+  list.forEach(function (d) {
+    (out[d[0]] = out[d[0]] || []).push([d[1], d[2] || 1.5]);
+  });
+  return out;
+}
+
+function makeRoom(room) {
+  const x1 = wx(room.x[0]), z1 = wz(room.x[1]);
+  const x2 = wx(room.x[2]), z2 = wz(room.x[3]);
+  const w = x2 - x1, d = z2 - z1;
+  const cx = (x1 + x2) / 2, cz = (z1 + z2) / 2;
+  const color = new THREE.Color(TYPE_META[room.type].color);
+
+  const group = new THREE.Group();
+
+  /* floor plate — the coloured room area */
+  const plateMat = new THREE.MeshStandardMaterial({
+    color: color, roughness: 0.55, metalness: 0.05,
+    transparent: true, opacity: 0.92,
+    emissive: color, emissiveIntensity: 0.0
+  });
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(w, PLATE_H, d), plateMat);
+  plate.position.set(cx, SLAB_TOP + PLATE_H / 2, cz);
+  plate.userData.roomId = room.id;
+  group.add(plate);
+
+  /* crisp outline on the plate edge */
+  const edges = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(w, PLATE_H, d)),
+    new THREE.LineBasicMaterial({ color: color, transparent: true, opacity: 0.7 })
+  );
+  edges.position.copy(plate.position);
+  group.add(edges);
+
+  /* translucent room volume — the "glass" mass */
+  const volMat = new THREE.MeshBasicMaterial({
+    color: color, transparent: true, opacity: 0.07,
+    depthWrite: false, side: THREE.DoubleSide
+  });
+  const volume = new THREE.Mesh(new THREE.BoxGeometry(w, WALL_H, d), volMat);
+  volume.position.set(cx, PLATE_H + WALL_H / 2, cz);
+  volume.userData.roomId = room.id;
+  group.add(volume);
+
+  /* perimeter walls with doorways cut out */
+  const wallCols = buildWalls(group, { x1: x1, z1: z1, x2: x2, z2: z2 }, parseDoors(room.doors), wallMat());
+
+  /* HTML label — omitted for secondary compartments that share a name */
+  const label = document.createElement("div");
+  label.className = "room-label";
+  label.textContent = room.name;
+  labelsEl.appendChild(label);
+
+  return {
+    room: room, group: group, plate: plate, volume: volume, edges: edges,
+    label: label, color: color, hideLabel: !!room.noLabel,
+    center: new THREE.Vector3(cx, LABEL_Y, cz),
+    rect: { x1: x1, z1: z1, x2: x2, z2: z2 },
+    wallColliders: wallCols,
+    basePlateOpacity: 0.92, baseVolOpacity: 0.07, baseEdgeOpacity: 0.7
+  };
+}
+
+function buildFloor(floor) {
+  /* tear down previous */
+  if (floorGroup) {
+    scene.remove(floorGroup);
+    floorGroup.traverse(function (o) {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) {
+        // furniture reuses a shared material cache — never dispose those
+        if (o.userData.keepMat) return;
+        if (Array.isArray(o.material)) o.material.forEach(function (m) { m.dispose(); });
+        else o.material.dispose();
+      }
+    });
+  }
+  labelsEl.innerHTML = "";
+  roomObjs = {};
+  pickMeshes = [];
+  activeId = null;
+  hoveredId = null;
+
+  floorGroup = new THREE.Group();
+
+  /* keep-out zones: stair cores, in world space */
+  const keep = (floor.cores || []).map(function (c) {
+    return {
+      x1: wx(c.x[0]), z1: wz(c.x[1]),
+      x2: wx(c.x[2]), z2: wz(c.x[3]),
+    };
+  });
+
+  /* everything a walker can bump into */
+  const colliders = [];
+  const roomRects = [];
+
+  floor.rooms.forEach(function (room) {
+    const obj = makeRoom(room);
+    floorGroup.add(obj.group);
+    roomObjs[room.id] = obj;
+    pickMeshes.push(obj.volume, obj.plate);
+    colliders.push.apply(colliders, obj.wallColliders);
+    roomRects.push({ id: room.id, rect: obj.rect });
+
+    /* furniture inside the room, avoiding the stair cores */
+    const rect = {
+      x1: wx(room.x[0]), z1: wz(room.x[1]),
+      x2: wx(room.x[2]), z2: wz(room.x[3]),
+    };
+    const fb = createBuilder();
+    furnishRoom(fb, room, rect, keep);
+    floorGroup.add(fb.build());
+    colliders.push.apply(colliders, fb.colliders());
+  });
+
+  /* stair cores: their own enclosure walls with a doorway, plus flight */
+  (floor.cores || []).forEach(function (c) {
+    const rect = {
+      x1: wx(c.x[0]), z1: wz(c.x[1]),
+      x2: wx(c.x[2]), z2: wz(c.x[3]),
+    };
+    const coreGroup = new THREE.Group();
+
+    /* doorway side depends on which room the core sits in */
+    const doors = c.id === "stair-b"
+      ? { w: [[0.5, 1.6]] }
+      : { s: [[0.5, 1.6]] };
+    colliders.push.apply(colliders, buildWalls(coreGroup, rect, doors, wallMat()));
+
+    const sb = createBuilder();
+    buildStair(sb, rect);
+    coreGroup.add(sb.build());
+    floorGroup.add(coreGroup);
+    colliders.push.apply(colliders, sb.colliders());
+  });
+
+  scene.add(floorGroup);
+
+  if (walk) {
+    walk.setColliders(colliders);
+    walk.roomRects = roomRects;
+    /* translucent volumes are an orbit-view aid only */
+    if (mode === "walk") {
+      Object.keys(roomObjs).forEach(function (k) { roomObjs[k].volume.visible = false; });
+    }
+  }
+
+  badgeEl.textContent = floor.label + " · 3D";
+  resetPanel();
+}
+
+/* ---------- highlight ---------- */
+
+function applyHighlight() {
+  Object.keys(roomObjs).forEach(function (id) {
+    const o = roomObjs[id];
+    const isActive = id === activeId;
+    const isHover = id === hoveredId && !isActive;
+
+    o.plate.material.opacity = isActive ? 1 : isHover ? 1 : o.basePlateOpacity;
+    o.plate.material.emissiveIntensity = isActive ? 0.55 : isHover ? 0.3 : 0;
+    o.volume.material.opacity = isActive ? 0.42 : isHover ? 0.26 : o.baseVolOpacity;
+    o.edges.material.opacity = isActive ? 1 : isHover ? 1 : o.baseEdgeOpacity;
+
+    o.label.classList.toggle("active", isActive);
+    o.label.classList.toggle("hover", isHover);
+  });
+}
+
+/* ---------- picking ---------- */
+
+function pickAt(clientX, clientY) {
+  const rect = stage.getBoundingClientRect();
+  mouse.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  mouse.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(mouse, camera);
+  const hits = raycaster.intersectObjects(pickMeshes, false);
+  return hits.length ? hits[0].object.userData.roomId : null;
+}
+
+/* ---------- pointer handling ---------- */
+
+let downX = 0, downY = 0, downT = 0, dragging = false;
+
+stage.addEventListener("pointerdown", function (e) {
+  downX = e.clientX; downY = e.clientY; downT = Date.now();
+  dragging = false;
+  stage.classList.add("dragging");
+});
+
+stage.addEventListener("pointermove", function (e) {
+  if (mode === "walk") return;
+  if (e.buttons) {
+    if (Math.abs(e.clientX - downX) > 5 || Math.abs(e.clientY - downY) > 5) dragging = true;
+    return;
+  }
+  if (!webglOk) return;
+  const id = pickAt(e.clientX, e.clientY);
+  if (id !== hoveredId) {
+    hoveredId = id;
+    stage.classList.toggle("pointer", !!id);
+    applyHighlight();
+  }
+});
+
+stage.addEventListener("pointerup", function (e) {
+  stage.classList.remove("dragging");
+  if (mode === "walk") return;
+  if (dragging || Date.now() - downT > 600) return;
+  const id = pickAt(e.clientX, e.clientY);
+  if (id) selectRoom(id);
+});
+
+stage.addEventListener("pointerleave", function () {
+  stage.classList.remove("dragging", "pointer");
+  if (hoveredId) { hoveredId = null; applyHighlight(); }
+});
+
+/* ---------- render loop ---------- */
+
+const projV = new THREE.Vector3();
+
+function updateLabels() {
+  const rect = stage.getBoundingClientRect();
+  Object.keys(roomObjs).forEach(function (id) {
+    const o = roomObjs[id];
+    if (o.hideLabel) { o.label.style.display = "none"; return; }
+    projV.copy(o.center).project(camera);
+    if (projV.z > 1) { o.label.style.display = "none"; return; }
+    const x = (projV.x * 0.5 + 0.5) * rect.width;
+    const y = (-projV.y * 0.5 + 0.5) * rect.height;
+    if (x < -80 || x > rect.width + 80 || y < -30 || y > rect.height + 30) {
+      o.label.style.display = "none";
+      return;
+    }
+    o.label.style.display = "";
+    o.label.style.left = x + "px";
+    o.label.style.top = y + "px";
+  });
+}
+
+let lastT = performance.now();
+let walkRoomId = null;
+
+/* which room is the walker standing in? */
+function updateWalkRoom() {
+  if (!walk || !walk.roomRects) return;
+  const x = camera.position.x, z = camera.position.z;
+  let found = null;
+  for (let i = 0; i < walk.roomRects.length; i++) {
+    const r = walk.roomRects[i].rect;
+    if (x >= r.x1 && x <= r.x2 && z >= r.z1 && z <= r.z2) { found = walk.roomRects[i].id; break; }
+  }
+  if (found && found !== walkRoomId) {
+    walkRoomId = found;
+    selectRoom(found, { noOpen: true });
+  }
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  if (!webglOk) return;
+
+  const now = performance.now();
+  const dt = Math.min((now - lastT) / 1000, 0.1);
+  lastT = now;
+
+  if (mode === "walk") {
+    walk.update(dt);
+    if (walkLight) walkLight.position.set(camera.position.x, TOP - 0.35, camera.position.z);
+    updateWalkRoom();
+
+    /* sprint opens the field of view, like a game */
+    const wantFov = 70 + walk.fovBoost * 7;
+    if (Math.abs(camera.fov - wantFov) > 0.02) {
+      camera.fov = wantFov;
+      camera.updateProjectionMatrix();
+    }
+  } else {
+    controls.update();
+    updateLabels();
+  }
+
+  renderer.render(scene, camera);
+}
+
+function onResize() {
+  if (!webglOk) return;
+  const w = stage.clientWidth, h = stage.clientHeight;
+  if (!w || !h) return;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+}
+window.addEventListener("resize", onResize);
+if (window.ResizeObserver) new ResizeObserver(onResize).observe(stage);
+
+/* ---------- UI: tabs, stats, legend ---------- */
+
+function renderTabs() {
+  floorTabsEl.innerHTML = "";
+  FLOORS.forEach(function (f, i) {
+    const b = document.createElement("button");
+    b.className = "floor-tab";
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", f.id === currentFloor.id ? "true" : "false");
+    b.dataset.floor = f.id;
+    b.innerHTML = '<span class="num">' + f.short + "</span>" + f.label;
+    b.addEventListener("click", function () { selectFloor(f.id); });
+    b.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        e.preventDefault();
+        const n = (i + (e.key === "ArrowRight" ? 1 : FLOORS.length - 1)) % FLOORS.length;
+        selectFloor(FLOORS[n].id);
+        floorTabsEl.children[n].focus();
+      }
+    });
+    floorTabsEl.appendChild(b);
+  });
+}
+
+function renderStats() {
+  const s = currentFloor.stats;
+  const items = [
+    { k: "Wired drops", v: s.drops, cls: "accent" },
+    { k: "Wi-Fi 6E APs", v: s.ap, cls: "" },
+    { k: "IP CCTV", v: s.cctv, cls: "" },
+    { k: "Lab / staff PCs", v: s.pcs, cls: "gold" },
+    { k: "Distribution", v: s.closet, cls: "accent" },
+    { k: "Floor area", v: s.area, cls: "" }
+  ];
+  statsBarEl.innerHTML = items.map(function (it) {
+    return '<div class="stat ' + it.cls + '"><div class="k">' + it.k +
+      '</div><div class="v">' + it.v + "</div></div>";
+  }).join("");
+}
+
+function renderLegend() {
+  legendEl.innerHTML = Object.keys(TYPE_META).map(function (k) {
+    const m = TYPE_META[k];
+    return '<span class="legend-item"><span class="legend-swatch" style="background:' +
+      m.color + '33;border-color:' + m.color + '"></span>' + m.label + "</span>";
+  }).join("");
+}
+
+function selectFloor(id) {
+  const f = FLOORS.find(function (x) { return x.id === id; });
+  if (!f || f === currentFloor) return;
+  currentFloor = f;
+  Array.prototype.forEach.call(floorTabsEl.children, function (b) {
+    b.setAttribute("aria-selected", b.dataset.floor === id ? "true" : "false");
+  });
+  renderStats();
+  if (!webglOk) return;
+  buildFloor(f);
+
+  /* still walking: drop the walker into the new storey */
+  if (mode === "walk") {
+    walkRoomId = null;
+    const p = pickSpawn();
+    walk.spawn(p.x, p.z, walk.yaw, walk.pitch);
+  }
+}
+
+/* ---------- room side panel ---------- */
+
+function selectRoom(id, opts) {
+  let room = currentFloor.rooms.find(function (r) { return r.id === id; });
+  if (!room) return;
+  /* secondary compartments report as their parent room */
+  if (room.alias) {
+    const parent = currentFloor.rooms.find(function (r) { return r.id === room.alias; });
+    if (parent) room = parent;
+  }
+  activeId = id;
+  applyHighlight();
+
+  const meta = TYPE_META[room.type];
+  const metric = function (k, v) {
+    const na = v === 0 || v == null;
+    return '<div class="metric"><div class="k">' + k +
+      '</div><div class="v' + (na ? " na" : "") + '">' + (na ? "—" : v) + "</div></div>";
+  };
+
+  panelBody.innerHTML =
+    '<span class="room-type" style="color:' + meta.color + ';border-color:' + meta.color + '66">' +
+      '<span class="dot" style="background:' + meta.color + '"></span>' + meta.label +
+    "</span>" +
+    '<h3 class="room-name">' + room.name + "</h3>" +
+    '<div class="room-floor">' + currentFloor.label + " · Blok Mawar</div>" +
+    '<p class="room-desc">' + room.desc + "</p>" +
+    '<div class="metric-grid">' +
+      metric("Workstations", room.pcs) +
+      metric("Wired drops", room.drops) +
+      metric("Wi-Fi APs", room.ap) +
+      metric("IP CCTV", room.cctv) +
+    "</div>" +
+    '<div class="spec-list">' +
+      '<div class="spec"><span class="k">VLAN</span><span class="v mono gold">' + room.vlan + "</span></div>" +
+      '<div class="spec"><span class="k">Segment</span><span class="v">' + room.vlanName + "</span></div>" +
+      '<div class="spec"><span class="k">Closet</span><span class="v mono">' + room.closet + "</span></div>" +
+      '<div class="spec"><span class="k">Uplink</span><span class="v">10G/25G OM4 riser → MDF</span></div>' +
+    "</div>";
+
+  if (!(opts && opts.noOpen)) sidePanel.classList.add("open");
+}
+
+function resetPanel() {
+  panelBody.innerHTML =
+    '<div class="panel-empty"><span class="big">Click any room in the 3D model</span>' +
+    "Drag to orbit around the floor, then click a room to see its capacity, cabling, VLAN and " +
+    "distribution closet.</div>";
+  sidePanel.classList.remove("open");
+}
+
+document.getElementById("panelClose").addEventListener("click", function () {
+  sidePanel.classList.remove("open");
+  activeId = null;
+  applyHighlight();
+});
+
+/* ---------- walkthrough mode ---------- */
+
+const walkBtn = document.getElementById("walkBtn");
+const hintEl = document.getElementById("toolbarHint");
+
+/** a free-standing point inside the biggest room, facing across it
+ *  so the furniture is in view rather than a blank wall */
+function pickSpawn() {
+  const rects = (walk && walk.roomRects) || [];
+  let best = null, bestArea = 0;
+  rects.forEach(function (rr) {
+    const r = rr.rect;
+    const a = (r.x2 - r.x1) * (r.z2 - r.z1);
+    if (a > bestArea) { bestArea = a; best = r; }
+  });
+  if (!best) return { x: 0, z: 0 };
+
+  const cx = (best.x1 + best.x2) / 2;
+  const cz = (best.z1 + best.z2) / 2;
+  const d = Math.min(best.z2 - best.z1, best.x2 - best.x1);
+
+  /* preference order: just south of centre (looking north across the
+     room), then the centre, then a ring around it */
+  const cands = [[cx, cz + d * 0.22], [cx, cz]];
+  for (let i = -1; i <= 1; i++) {
+    for (let j = -1; j <= 1; j++) {
+      if (i === 0 && j === 0) continue;
+      cands.push([cx + i * 3.2, cz + j * 3.2]);
+    }
+  }
+
+  for (let n = 0; n < cands.length; n++) {
+    const px = cands[n][0], pz = cands[n][1];
+    const s = walk._resolve(px, pz);
+    if (Math.abs(s[0] - px) < 0.02 && Math.abs(s[1] - pz) < 0.02) return { x: px, z: pz };
+  }
+  return { x: cx, z: cz };
+}
+
+function setMode(next) {
+  if (mode === next || !webglOk) return;
+  const walking = next === "walk";
+  mode = next;
+
+  controls.enabled = !walking;
+
+  /* first person needs a wider view than the model orbit */
+  camera.fov = walking ? 70 : 42;
+  camera.updateProjectionMatrix();
+
+  if (walking) {
+    controls.autoRotate = false;
+    autoBtn.classList.remove("on");
+    if (ceilingMesh) ceilingMesh.visible = true;
+    if (walkLight) walkLight.intensity = 2.1;
+
+    /* the translucent room volumes are an orbit-view aid — from inside
+       they just wash the whole view with tint */
+    Object.keys(roomObjs).forEach(function (k) { roomObjs[k].volume.visible = false; });
+
+    const p = pickSpawn();
+    walk.spawn(p.x, p.z, 0, -0.16);
+    walk.setEnabled(true);
+    labelsEl.style.display = "none";
+  } else {
+    if (ceilingMesh) ceilingMesh.visible = false;
+    if (walkLight) walkLight.intensity = 0;
+    walk.setEnabled(false);
+    labelsEl.style.display = "";
+    walkRoomId = null;
+
+    Object.keys(roomObjs).forEach(function (k) { roomObjs[k].volume.visible = true; });
+
+    camera.rotation.set(0, 0, 0);
+    camera.position.set(44, 62, 52);
+    controls.target.set(0, 1.4, 0);
+    controls.enabled = true;
+    controls.update();
+  }
+
+  stage.classList.toggle("walking", walking);
+  document.body.classList.toggle("walking", walking);
+  walkBtn.textContent = walking ? "Exit walkthrough" : "Walk inside";
+  walkBtn.classList.toggle("on", walking);
+  hintEl.innerHTML = walking
+    ? "<b>WASD</b> / arrows walk · <b>Shift</b> run · <b>mouse</b> look · <b>Esc</b> release cursor"
+    : "<b>Drag</b> rotate · <b>scroll</b> zoom · <b>right-drag</b> pan · <b>click a room</b> for details";
+}
+
+walkBtn.addEventListener("click", function () {
+  setMode(mode === "walk" ? "orbit" : "walk");
+});
+
+/* Esc leaves the walkthrough even when the browser already
+   released the pointer lock on its own */
+window.addEventListener("keydown", function (e) {
+  if (e.key === "Escape" && mode === "walk") setMode("orbit");
+});
+
+/* ---------- toolbar ---------- */
+
+document.getElementById("zoomIn").addEventListener("click", function () {
+  if (!webglOk) return;
+  camera.position.lerp(controls.target, 0.16);
+});
+document.getElementById("zoomOut").addEventListener("click", function () {
+  if (!webglOk) return;
+  camera.position.sub(controls.target).multiplyScalar(1.18).add(controls.target);
+});
+document.getElementById("zoomReset").addEventListener("click", function () {
+  if (!webglOk) return;
+  camera.position.set(44, 62, 52);
+  controls.target.set(0, 1.4, 0);
+  controls.update();
+});
+const autoBtn = document.getElementById("autoRotate");
+autoBtn.addEventListener("click", function () {
+  if (!webglOk) return;
+  controls.autoRotate = !controls.autoRotate;
+  autoBtn.classList.toggle("on", controls.autoRotate);
+});
+
+/* ---------- init ---------- */
+
+function init() {
+  renderTabs();
+  renderLegend();
+  renderStats();
+
+  if (initGL()) {
+    walk = new WalkController(camera, renderer.domElement, {
+      eye: 1.62,
+      floorY: PLATE_H,
+      radius: 0.33,
+      speed: 3.3,
+      bounds: { minX: -35, maxX: 35, minZ: -17.5, maxZ: 17.5 },
+      onLockChange: function (locked) {
+        stage.classList.toggle("locked", locked);
+      },
+    });
+
+    buildFloor(currentFloor);
+    animate();
+
+    /* diagnostics: lets the walkthrough be probed from the console
+       and by the automated checks */
+    window.__mawar = {
+      walk: walk,
+      scene: scene,
+      camera: camera,
+      mode: function () { return mode; },
+      setMode: setMode,
+      selectFloor: selectFloor,
+    };
+  }
+}
+
+init();

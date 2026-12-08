@@ -1,0 +1,626 @@
+/* ============================================================
+   Blok Mawar — furniture & stair generator (three.js)
+   ------------------------------------------------------------
+   Every piece is built from primitives and merged into one mesh
+   per material, so a whole floor stays at ~10 draw calls.
+   All units are metres. Room rects arrive in world space as
+   { x1, z1, x2, z2 } with y = 0 at finished floor level.
+   ============================================================ */
+
+import * as THREE from "three";
+import { mergeGeometries } from "../vendor/BufferGeometryUtils.js";
+
+/* ---------- materials (module-level cache, never disposed) ---------- */
+
+const MAT_DEFS = {
+  desk:    { color: 0xdfe7f2, roughness: 0.72, metalness: 0.05 },
+  chair:   { color: 0x33445e, roughness: 0.86, metalness: 0.04 },
+  screen:  { color: 0x0b1524, roughness: 0.32, metalness: 0.20,
+             emissive: 0x1f6fb5, emissiveIntensity: 0.9 },
+  board:   { color: 0x0a1424, roughness: 0.30, metalness: 0.18,
+             emissive: 0x2e86d8, emissiveIntensity: 1.15 },
+  white:   { color: 0xeef3fa, roughness: 0.62, metalness: 0.04 },
+  rack:    { color: 0x161f2f, roughness: 0.50, metalness: 0.55 },
+  rackfac: { color: 0x0a0f18, roughness: 0.45, metalness: 0.50 },
+  led:     { color: 0x0a1524, roughness: 0.40, metalness: 0.30,
+             emissive: 0x35e0a0, emissiveIntensity: 1.5 },
+  wood:    { color: 0xb07f4e, roughness: 0.72, metalness: 0.02 },
+  sofa:    { color: 0x3d6f9e, roughness: 0.90, metalness: 0.00 },
+  part:    { color: 0xc9d3e2, roughness: 0.80, metalness: 0.03 },
+  plant:   { color: 0x2f9e63, roughness: 0.90, metalness: 0.00 },
+  pot:     { color: 0x8d5a3b, roughness: 0.85, metalness: 0.00 },
+  stair:   { color: 0x9fadc2, roughness: 0.80, metalness: 0.06 },
+  metal:   { color: 0x93a2b8, roughness: 0.40, metalness: 0.70 },
+};
+
+const MAT_CACHE = {};
+
+function getMat(key) {
+  if (MAT_CACHE[key]) return MAT_CACHE[key];
+  const def = MAT_DEFS[key] || MAT_DEFS.metal;
+  const m = new THREE.MeshStandardMaterial(def);
+  MAT_CACHE[key] = m;
+  return m;
+}
+
+/* ---------- builder ---------- */
+
+export function createBuilder() {
+  const bins = new Map();
+  const colliders = [];
+
+  function bin(k) {
+    if (!bins.has(k)) bins.set(k, []);
+    return bins.get(k);
+  }
+
+  const B = {
+    box(k, w, h, d, x, y, z, ry) {
+      if (w <= 0 || h <= 0 || d <= 0) return;
+      const g = new THREE.BoxGeometry(w, h, d);
+      if (ry) g.rotateY(ry);
+      g.translate(x, y, z);
+      bin(k).push(g);
+
+      /* walkable solid: record an AABB for anything a person cannot
+         step over (tall enough) and cannot squeeze through (wide) */
+      if (h >= 0.5 && (w >= 0.35 || d >= 0.35)) {
+        let aw = w, ad = d;
+        if (ry) {
+          const c = Math.abs(Math.cos(ry)), s = Math.abs(Math.sin(ry));
+          const nw = w * c + d * s, nd = w * s + d * c;
+          aw = nw; ad = nd;
+        }
+        colliders.push({
+          x1: x - aw / 2, z1: z - ad / 2,
+          x2: x + aw / 2, z2: z + ad / 2,
+        });
+      }
+    },
+
+    cyl(k, rt, rb, h, x, y, z, seg) {
+      if (h <= 0) return;
+      const g = new THREE.CylinderGeometry(rt, rb, h, seg || 14);
+      g.translate(x, y, z);
+      bin(k).push(g);
+      if (h >= 0.5 && Math.max(rt, rb) >= 0.3) {
+        const r = Math.max(rt, rb);
+        colliders.push({ x1: x - r, z1: z - r, x2: x + r, z2: z + r });
+      }
+    },
+
+    sph(k, r, x, y, z) {
+      const g = new THREE.SphereGeometry(r, 12, 9);
+      g.translate(x, y, z);
+      bin(k).push(g);
+    },
+
+    /** AABBs collected for the walkthrough collision system */
+    colliders() {
+      return colliders;
+    },
+
+    build() {
+      const group = new THREE.Group();
+      for (const [k, list] of bins) {
+        if (!list.length) continue;
+        let geo = null;
+        if (list.length === 1) {
+          geo = list[0];
+        } else {
+          geo = mergeGeometries(list, false);
+          if (!geo) { console.warn("[furniture] merge failed:", k); continue; }
+          list.forEach((g) => g.dispose());
+        }
+        const mesh = new THREE.Mesh(geo, getMat(k));
+        mesh.userData.keepMat = true;      // shared material — never dispose
+        group.add(mesh);
+      }
+      bins.clear();
+      return group;
+    },
+  };
+
+  return B;
+}
+
+/* ---------- placement helper: local offset -> world, rotated ---------- */
+
+function place(B, cx, cz, a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  return function (k, w, h, d, lx, ly, lz) {
+    const x = cx + lx * c - lz * s;
+    const z = cz + lx * s + lz * c;
+    B.box(k, w, h, d, x, ly, z, a);
+  };
+}
+
+/* ---------- primitives ---------- */
+
+function workstation(B, cx, cz, a) {
+  const p = place(B, cx, cz, a);
+  // desk
+  p("desk", 1.42, 0.06, 0.72, 0, 0.72, 0);
+  p("desk", 0.06, 0.69, 0.72, -0.68, 0.345, 0);
+  p("desk", 0.06, 0.69, 0.72, 0.68, 0.345, 0);
+  // monitor + stand + keyboard
+  p("screen", 0.56, 0.34, 0.05, 0, 1.03, -0.20);
+  p("metal", 0.14, 0.26, 0.04, 0, 0.87, -0.20);
+  p("metal", 0.36, 0.03, 0.16, 0, 0.77, -0.10);
+  // chair
+  p("chair", 0.46, 0.07, 0.46, 0, 0.45, 0.64);
+  p("chair", 0.46, 0.52, 0.07, 0, 0.73, 0.86);
+  p("metal", 0.09, 0.40, 0.09, 0, 0.22, 0.64);
+  p("metal", 0.44, 0.05, 0.44, 0, 0.04, 0.64);
+}
+
+function taskChair(B, cx, cz, a) {
+  const p = place(B, cx, cz, a);
+  p("chair", 0.48, 0.07, 0.48, 0, 0.44, 0);
+  p("chair", 0.48, 0.50, 0.07, 0, 0.71, 0.23);
+  p("metal", 0.09, 0.38, 0.09, 0, 0.21, 0);
+  p("metal", 0.42, 0.05, 0.42, 0, 0.04, 0);
+}
+
+function sofa(B, cx, cz, a, len) {
+  const p = place(B, cx, cz, a);
+  const L = len || 1.9;
+  p("sofa", L, 0.34, 0.85, 0, 0.25, 0);           // seat
+  p("sofa", L, 0.52, 0.20, 0, 0.62, -0.33);        // back
+  p("sofa", 0.18, 0.52, 0.85, -L / 2 + 0.09, 0.50, 0);  // arm
+  p("sofa", 0.18, 0.52, 0.85, L / 2 - 0.09, 0.50, 0);   // arm
+  p("metal", L - 0.3, 0.07, 0.6, 0, 0.05, 0);      // plinth
+}
+
+function plant(B, cx, cz) {
+  B.cyl("pot", 0.24, 0.30, 0.42, cx, 0.21, cz, 12);
+  B.sph("plant", 0.44, cx, 0.86, cz);
+  B.sph("plant", 0.30, cx + 0.22, 1.16, cz - 0.14);
+  B.sph("plant", 0.26, cx - 0.20, 1.10, cz + 0.18);
+}
+
+function serverRack(B, cx, cz, a) {
+  const p = place(B, cx, cz, a);
+  p("rack", 0.92, 2.05, 1.25, 0, 1.025, 0);
+  p("rackfac", 0.80, 1.86, 0.06, 0, 1.03, -0.64);
+  p("led", 0.55, 0.05, 0.03, 0, 1.84, -0.68);
+  p("led", 0.30, 0.05, 0.03, -0.16, 1.70, -0.68);
+}
+
+function netRack(B, cx, cz, a) {
+  const p = place(B, cx, cz, a);
+  p("rack", 0.70, 2.00, 0.85, 0, 1.00, 0);
+  p("rackfac", 0.60, 1.80, 0.05, 0, 1.02, -0.44);
+  p("led", 0.42, 0.05, 0.03, 0, 1.78, -0.47);
+}
+
+function roundTable(B, cx, cz, r, chairs, faceOut) {
+  B.cyl("wood", r, r, 0.07, cx, 0.73, cz, 20);
+  B.cyl("metal", 0.09, 0.16, 0.70, cx, 0.36, cz, 12);
+  B.cyl("metal", 0.34, 0.34, 0.05, cx, 0.03, cz, 16);
+  const n = chairs || 4;
+  for (let i = 0; i < n; i++) {
+    const ang = (i / n) * Math.PI * 2;
+    const d = r + 0.55;
+    const x = cx + Math.cos(ang) * d;
+    const z = cz + Math.sin(ang) * d;
+    taskChair(B, x, z, faceOut === false ? ang + Math.PI : -ang + Math.PI / 2);
+  }
+}
+
+function whiteboard(B, rect, side, width) {
+  const cx = (rect.x1 + rect.x2) / 2;
+  const cz = (rect.z1 + rect.z2) / 2;
+  const w = Math.min(width || 3.4, (rect.x2 - rect.x1) * 0.6);
+  if (side === "n") B.box("white", w, 1.15, 0.08, cx, 1.55, rect.z1 + 0.10, 0);
+  else if (side === "s") B.box("white", w, 1.15, 0.08, cx, 1.55, rect.z2 - 0.10, 0);
+  else if (side === "w") B.box("white", 0.08, 1.15, w, rect.x1 + 0.10, 1.55, cz, 0);
+  else B.box("white", 0.08, 1.15, w, rect.x2 - 0.10, 1.55, cz, 0);
+}
+
+/* ---------- layout algorithms ---------- */
+
+function inset(rect, m) {
+  return { x1: rect.x1 + m, z1: rect.z1 + m, x2: rect.x2 - m, z2: rect.z2 - m };
+}
+
+/** Fill a rect with `n` workstations laid out on a grid. */
+function fillWorkstations(B, rect, n, opt) {
+  opt = opt || {};
+  const keep = opt.keep;
+  const r = inset(rect, opt.pad != null ? opt.pad : 1.3);
+  const W = r.x2 - r.x1, D = r.z2 - r.z1;
+  if (W < 2.4 || D < 2.4 || n <= 0) return;
+
+  const cellW = 1.85, cellD = 2.15;
+  let cols = Math.max(1, Math.min(n, Math.floor(W / cellW)));
+  let rows = Math.ceil(n / cols);
+  if (rows * cellD > D) {
+    const maxRows = Math.max(1, Math.floor(D / cellD));
+    cols = Math.min(n, Math.ceil(n / maxRows));
+    rows = Math.ceil(n / cols);
+  }
+  const pitchX = W / cols;
+  const pitchZ = Math.min(cellD * 1.3, D / rows);
+  const zStart = r.z1 + (D - pitchZ * rows) / 2;
+  const face = opt.face || 0;
+
+  let i = 0;
+  for (let row = 0; row < rows && i < n; row++) {
+    const cz = zStart + pitchZ * (row + 0.5);
+    for (let c = 0; c < cols && i < n; c++) {
+      const cx = r.x1 + pitchX * (c + 0.5);
+      if (free(cx, cz, 0.8, 0.9, keep)) { workstation(B, cx, cz, face); i++; }
+    }
+  }
+}
+
+/** Open-plan / cellular offices: desks plus partition panels. */
+function fillOffices(B, rect, n, opt) {
+  opt = opt || {};
+  const keep = opt.keep;
+  const r = inset(rect, 1.1);
+  const W = r.x2 - r.x1, D = r.z2 - r.z1;
+  if (W < 3 || D < 3 || n <= 0) return;
+
+  const corridor = Math.min(3.2, D * 0.26);
+  const bandD = D - corridor;
+  let perRow = Math.max(1, Math.floor(W / 3.4));
+  let rows = Math.ceil(n / perRow);
+  while (rows * 3.7 > bandD && perRow < n) { perRow++; rows = Math.ceil(n / perRow); }
+  perRow = Math.min(perRow, n);
+  rows = Math.ceil(n / perRow);
+
+  const pitchX = W / perRow;
+  const pitchZ = bandD / rows;
+  const zTop = r.z1;
+
+  let i = 0;
+  for (let row = 0; row < rows && i < n; row++) {
+    const cz = zTop + pitchZ * (row + 0.5);
+    // north row backs onto the exterior wall, so it faces into the room
+    const face = row % 2 === 0 ? Math.PI : 0;
+    for (let c = 0; c < perRow && i < n; c++) {
+      const cx = r.x1 + pitchX * (c + 0.5);
+      if (!free(cx, cz, 0.8, 0.9, keep)) continue;
+      workstation(B, cx, cz, face);
+      i++;
+      if (c > 0) {
+        B.box("part", 0.09, 1.45, Math.min(pitchZ - 0.4, 2.4),
+          r.x1 + pitchX * c, 0.725, cz);
+      }
+    }
+    if (row > 0) {
+      B.box("part", W, 1.45, 0.09, (r.x1 + r.x2) / 2, 0.725, zTop + pitchZ * row);
+    }
+  }
+}
+
+/** Seminar / lecture room: screen on the north wall, chairs in rows. */
+function fillSeminar(B, rect, n, keep) {
+  const r = inset(rect, 1.4);
+  const W = r.x2 - r.x1, D = r.z2 - r.z1;
+  if (W < 4 || D < 4 || n <= 0) return;
+
+  // presentation screen
+  const sw = Math.min(5.2, W * 0.55);
+  B.box("board", sw, 2.0, 0.12, (r.x1 + r.x2) / 2, 1.75, r.z1 + 0.14, 0);
+  B.box("desk", Math.min(2.2, W * 0.3), 0.76, 0.62, (r.x1 + r.x2) / 2, 0.38, r.z1 + 1.5, 0);
+
+  const seatD = D - 2.6;
+  let cols = Math.max(1, Math.min(n, Math.floor(W / 1.05)));
+  let rows = Math.ceil(n / cols);
+  while (rows * 1.15 > seatD && cols < n) { cols++; rows = Math.ceil(n / cols); }
+  cols = Math.min(cols, n);
+  rows = Math.ceil(n / cols);
+
+  const pitchX = W / cols;
+  const pitchZ = Math.min(1.35, seatD / rows);
+  const zStart = r.z1 + 2.6 + (seatD - pitchZ * rows) / 2;
+
+  for (let row = 0; row < rows; row++) {
+    const cz = zStart + pitchZ * (row + 0.5);
+    for (let c = 0; c < cols; c++) {
+      const cx = r.x1 + pitchX * (c + 0.5);
+      if (free(cx, cz, 0.3, 0.3, keep)) taskChair(B, cx, cz, Math.PI);
+    }
+  }
+}
+
+/** Boardroom: oval-ish table with chairs all round. */
+function fillConference(B, rect, n, keep) {
+  const r = inset(rect, 1.6);
+  const W = r.x2 - r.x1, D = r.z2 - r.z1;
+  if (W < 4 || D < 4) return;
+  const cx = (r.x1 + r.x2) / 2, cz = (r.z1 + r.z2) / 2;
+
+  const tw = Math.min(W * 0.62, 5.6);
+  const td = Math.min(D * 0.34, 2.0);
+  if (!free(cx, cz, tw / 2, td / 2, keep)) return;
+  B.box("wood", tw, 0.76, td, cx, 0.38, cz, 0);
+  B.box("metal", tw - 0.9, 0.62, td - 0.7, cx, 0.31, cz, 0);
+
+  const count = n || 12;
+  const perSide = Math.max(2, Math.floor(count / 2) - 1);
+  const along = tw - 1.1;
+  for (let i = 0; i < perSide; i++) {
+    const t = perSide === 1 ? 0.5 : i / (perSide - 1);
+    const x = cx - along / 2 + along * t;
+    if (free(x, cz - td / 2 - 0.62, 0.3, 0.3, keep)) taskChair(B, x, cz - td / 2 - 0.62, 0);
+    if (free(x, cz + td / 2 + 0.62, 0.3, 0.3, keep)) taskChair(B, x, cz + td / 2 + 0.62, Math.PI);
+  }
+  if (free(cx - tw / 2 - 0.62, cz, 0.3, 0.3, keep)) taskChair(B, cx - tw / 2 - 0.62, cz, Math.PI / 2);
+  if (free(cx + tw / 2 + 0.62, cz, 0.3, 0.3, keep)) taskChair(B, cx + tw / 2 + 0.62, cz, -Math.PI / 2);
+}
+
+/** Row of racks along the room, wrapped to fit. */
+function fillRacks(B, rect, n, kind, keep) {
+  const r = inset(rect, 1.0);
+  const W = r.x2 - r.x1, D = r.z2 - r.z1;
+  if (W < 2 || D < 2 || n <= 0) return;
+  const along = W >= D ? "x" : "z";
+  const body = kind === "net" ? 0.78 : 1.0;
+  const gap = 1.25;
+  const span = along === "x" ? W : D;
+  let perRun = Math.max(1, Math.floor((span + gap) / (body + gap)));
+  perRun = Math.min(perRun, n);
+  const runs = Math.ceil(n / perRun);
+  const pitch = span / perRun;
+
+  for (let run = 0; run < runs; run++) {
+    const off = along === "x"
+      ? r.z1 + (D / runs) * (run + 0.5)
+      : r.x1 + (W / runs) * (run + 0.5);
+    for (let k = 0; k < perRun; k++) {
+      const t = pitch * (k + 0.5);
+      if (along === "x") {
+        const cx = r.x1 + t;
+        if (!free(cx, off, 0.6, 0.7, keep)) continue;
+        if (kind === "net") netRack(B, cx, off, 0); else serverRack(B, cx, off, 0);
+      } else {
+        const cz = r.z1 + t;
+        if (!free(off, cz, 0.6, 0.7, keep)) continue;
+        if (kind === "net") netRack(B, off, cz, Math.PI / 2);
+        else serverRack(B, off, cz, Math.PI / 2);
+      }
+    }
+  }
+}
+
+/* ---------- keep-out zones (stair cores) ---------- */
+
+function blocked(x, z, keep) {
+  if (!keep) return false;
+  for (let i = 0; i < keep.length; i++) {
+    const k = keep[i];
+    if (x >= k.x1 - 0.5 && x <= k.x2 + 0.5 && z >= k.z1 - 0.5 && z <= k.z2 + 0.5) return true;
+  }
+  return false;
+}
+
+/** true when a footprint centred at (x,z) with half-size (hw,hd) is clear */
+function free(x, z, hw, hd, keep) {
+  if (!keep || !keep.length) return true;
+  return !blocked(x, z, keep) &&
+    !blocked(x - hw, z - hd, keep) && !blocked(x + hw, z - hd, keep) &&
+    !blocked(x - hw, z + hd, keep) && !blocked(x + hw, z + hd, keep);
+}
+
+/** Backstage / preparation space: storage cabinets + long staging tables. */
+function fillStorage(B, rect, keep) {
+  const r = inset(rect, 1.0);
+  const W = r.x2 - r.x1, D = r.z2 - r.z1;
+  if (W < 2 || D < 2) return;
+
+  /* storage cabinets along the east wall */
+  const cabN = Math.max(1, Math.min(4, Math.floor(D / 1.6)));
+  for (let i = 0; i < cabN; i++) {
+    const cz = r.z1 + (D / cabN) * (i + 0.5);
+    const cx = r.x2 - 0.55;
+    if (!free(cx, cz, 0.4, 0.9, keep)) continue;
+    B.box("part", 1.1, 1.95, 0.55, cx, 0.975, cz, 0);
+    B.box("wood", 1.1, 0.05, 0.56, cx, 1.32, cz, 0);
+  }
+
+  /* long staging tables in the middle */
+  const tables = Math.max(1, Math.min(3, Math.floor(W / 3.4)));
+  for (let i = 0; i < tables; i++) {
+    const cx = r.x1 + (W / tables) * (i + 0.5);
+    const cz = (r.z1 + r.z2) / 2;
+    if (!free(cx, cz, 1.4, 0.7, keep)) continue;
+    B.box("wood", 2.4, 0.75, 0.8, cx, 0.375, cz, 0);
+    B.box("metal", 2.1, 0.62, 0.55, cx, 0.31, cz, 0);
+    /* a couple of chairs behind each table */
+    if (free(cx, cz + 1.1, 0.3, 0.3, keep)) taskChair(B, cx, cz + 1.1, Math.PI);
+    if (free(cx - 0.7, cz + 1.1, 0.3, 0.3, keep)) taskChair(B, cx - 0.7, cz + 1.1, Math.PI);
+    if (free(cx + 0.7, cz + 1.1, 0.3, 0.3, keep)) taskChair(B, cx + 0.7, cz + 1.1, Math.PI);
+  }
+
+  /* spare stacked chairs along the west side */
+  const chairs = Math.max(1, Math.min(3, Math.floor(D / 1.4)));
+  for (let i = 0; i < chairs; i++) {
+    const cz = r.z1 + (D / chairs) * (i + 0.5);
+    const cx = r.x1 + 0.45;
+    if (!free(cx, cz, 0.3, 0.3, keep)) continue;
+    taskChair(B, cx, cz, Math.PI / 2);
+  }
+}
+
+/* ---------- room furnishing dispatch ---------- */
+
+export function furnishRoom(B, room, rect, keep) {
+  const f = room.furn;
+  if (!f || !rect) return;
+
+  switch (f.kind) {
+    case "lab":
+      whiteboard(B, rect, "n", 4.2);
+      fillWorkstations(B, rect, f.count || room.pcs || 20, { face: 0, pad: 1.5, keep: keep });
+      break;
+
+    case "office":
+      fillOffices(B, rect, f.count || 25, { keep: keep });
+      break;
+
+    case "seminar":
+      fillSeminar(B, rect, f.count || 40, keep);
+      break;
+
+    case "conference":
+      fillConference(B, rect, f.count || 12, keep);
+      break;
+
+    case "racks":
+      fillRacks(B, rect, f.count || 3, f.net ? "net" : "server", keep);
+      break;
+
+    case "stair":
+      /* room already has its own walls + doorway, just the flight */
+      buildStair(B, rect);
+      break;
+
+    case "storage":
+      fillStorage(B, rect, keep);
+      break;
+
+    case "noc": {
+      // operator desks facing the north video wall
+      const split = rect.z1 + (rect.z2 - rect.z1) * 0.46;
+      const deskZone = { x1: rect.x1, z1: split, x2: rect.x2, z2: rect.z2 };
+      fillWorkstations(B, deskZone, f.count || 6, { face: 0, pad: 1.6, keep: keep });
+      // rack bank on the west side of the north zone
+      const rackZone = { x1: rect.x1, z1: rect.z1, x2: rect.x1 + (rect.x2 - rect.x1) * 0.55, z2: split };
+      fillRacks(B, rackZone, f.racks || 4, "server", keep);
+      // video wall
+      const bw = Math.min(7.5, (rect.x2 - rect.x1) * 0.62);
+      B.box("board", bw, 2.4, 0.16, (rect.x1 + rect.x2) / 2, 1.85, rect.z1 + 0.18, 0);
+      B.box("rack", bw + 0.4, 0.35, 0.30, (rect.x1 + rect.x2) / 2, 0.30, rect.z1 + 0.24, 0);
+      break;
+    }
+
+    case "reception": {
+      // L-shaped counter near the entrance
+      const cx = rect.x1 + (rect.x2 - rect.x1) * 0.42;
+      const cz = rect.z1 + (rect.z2 - rect.z1) * 0.34;
+      if (free(cx, cz, 2.2, 1.6, keep)) {
+        B.box("desk", 3.4, 1.05, 0.80, cx, 0.525, cz, 0);
+        B.box("desk", 0.80, 1.05, 2.0, cx - 1.30, 0.525, cz + 1.10, 0);
+        B.box("screen", 1.1, 0.62, 0.06, cx + 0.5, 1.42, cz - 0.18, 0);
+        B.box("metal", 0.30, 0.24, 0.04, cx + 0.5, 1.05, cz - 0.24, 0);
+      }
+      // waiting area
+      if (free(rect.x1 + 3.0, rect.z2 - 2.6, 1.4, 0.7, keep)) sofa(B, rect.x1 + 3.0, rect.z2 - 2.6, Math.PI, 2.4);
+      if (free(rect.x1 + 3.0, rect.z2 - 5.4, 1.4, 0.7, keep)) sofa(B, rect.x1 + 3.0, rect.z2 - 5.4, Math.PI, 2.4);
+      if (free(rect.x2 - 3.2, rect.z2 - 3.4, 1.3, 1.3, keep)) roundTable(B, rect.x2 - 3.2, rect.z2 - 3.4, 0.6, 3, false);
+      if (free(rect.x1 + 1.4, rect.z1 + 1.6, 0.6, 0.6, keep)) plant(B, rect.x1 + 1.4, rect.z1 + 1.6);
+      if (free(rect.x2 - 1.4, rect.z1 + 1.6, 0.6, 0.6, keep)) plant(B, rect.x2 - 1.4, rect.z1 + 1.6);
+      if (free(rect.x2 - 1.6, rect.z2 - 1.6, 0.6, 0.6, keep)) plant(B, rect.x2 - 1.6, rect.z2 - 1.6);
+      break;
+    }
+
+    case "lobby": {
+      // feature seating groups across the open atrium
+      const w = rect.x2 - rect.x1, d = rect.z2 - rect.z1;
+      const cols = Math.max(2, Math.floor(w / 7));
+      const rows = Math.max(2, Math.floor(d / 8));
+      let k = 0;
+      for (let i = 0; i < cols; i++) {
+        for (let j = 0; j < rows; j++, k++) {
+          const cx = rect.x1 + (w / cols) * (i + 0.5);
+          const cz = rect.z1 + (d / rows) * (j + 0.5);
+          if (!free(cx, cz, 2.4, 2.4, keep)) continue;
+          if (k % 3 === 0) roundTable(B, cx, cz, 0.62, 4, false);
+          else if (k % 3 === 1) { sofa(B, cx, cz, 0, 2.2); sofa(B, cx, cz + 2.0, Math.PI, 2.2); }
+          else { sofa(B, cx, cz, Math.PI / 2, 2.0); plant(B, cx + 2.0, cz); }
+        }
+      }
+      const corners = [
+        [rect.x1 + 1.5, rect.z1 + 1.5], [rect.x2 - 1.5, rect.z1 + 1.5],
+        [rect.x1 + 1.5, rect.z2 - 1.5], [rect.x2 - 1.5, rect.z2 - 1.5],
+      ];
+      corners.forEach((p) => { if (free(p[0], p[1], 0.6, 0.6, keep)) plant(B, p[0], p[1]); });
+      break;
+    }
+
+    case "collab": {
+      const w = rect.x2 - rect.x1, d = rect.z2 - rect.z1;
+      const cols = Math.max(1, Math.floor(w / 5.2));
+      const rows = Math.max(1, Math.floor(d / 5.4));
+      let k = 0;
+      for (let i = 0; i < cols; i++) {
+        for (let j = 0; j < rows; j++, k++) {
+          const cx = rect.x1 + (w / cols) * (i + 0.5);
+          const cz = rect.z1 + (d / rows) * (j + 0.5);
+          if (!free(cx, cz, 2.2, 2.2, keep)) continue;
+          if (k % 2 === 0) roundTable(B, cx, cz, 0.68, 5, false);
+          else { sofa(B, cx, cz, 0, 2.1); sofa(B, cx, cz + 1.9, Math.PI, 2.1); }
+        }
+      }
+      if (free(rect.x2 - 1.4, rect.z2 - 1.4, 0.6, 0.6, keep)) plant(B, rect.x2 - 1.4, rect.z2 - 1.4);
+      break;
+    }
+
+    default:
+      break;
+  }
+}
+
+/* ---------- stairs ---------- */
+
+/**
+ * U-shaped stair flight. The geometry is centred inside `rect` and
+ * kept at realistic dimensions (1.5 m flights) so it never reaches the
+ * enclosing walls — the enclosure itself is built by app.js, which
+ * also cuts the doorway.
+ */
+export function buildStair(B, rect) {
+  const cw = rect.x2 - rect.x1;
+  const cd = rect.z2 - rect.z1;
+  if (cw < 2 || cd < 2) return;
+
+  const pad = 0.34;                       // clearance to the walls
+  const gap = 0.55;                       // open well between flights
+  const maxW = cw - pad * 2;
+  const flightW = Math.max(0.9, Math.min(1.5, (maxW - gap) / 2));
+  const totalW = flightW * 2 + gap;
+  const cx = (rect.x1 + rect.x2) / 2;
+  const cz = (rect.z1 + rect.z2) / 2;
+
+  const steps = 6;
+  const rise = 0.17;
+  const run = Math.min(0.32, (cd - pad * 2 - 1.1) / (steps * 2));
+  const runDepth = run * steps;
+  const landD = Math.min(1.1, cd - pad * 2 - runDepth);
+  const totalD = runDepth * 2 + landD;
+
+  const zTop = cz - totalD / 2;            // start of flight 1
+  const zLand0 = zTop + runDepth;
+  const zLand1 = zLand0 + landD;
+
+  const cxL = cx - totalW / 2 + flightW / 2;   // west flight
+  const cxR = cx + totalW / 2 - flightW / 2;   // east flight
+
+  /* flight 1 — climbs toward +z on the west side */
+  for (let i = 0; i < steps; i++) {
+    const h = rise * (i + 1);
+    const z = zTop + run * (i + 0.5);
+    B.box("stair", flightW, h, run + 0.015, cxL, 0.3 + h / 2, z, 0);
+  }
+  /* half-landing spanning both flights */
+  const landH = rise * steps;
+  B.box("stair", totalW, landH, landD, cx, 0.3 + landH / 2, (zLand0 + zLand1) / 2, 0);
+  /* flight 2 — climbs back toward -z on the east side */
+  for (let i = 0; i < steps; i++) {
+    const h = rise * (steps + i + 1);
+    const z = zLand1 - run * (i + 0.5);
+    B.box("stair", flightW, h, run + 0.015, cxR, 0.3 + h / 2, z, 0);
+  }
+  /* handrails along the open well */
+  const railTop = 0.3 + rise * steps * 2 + 0.95;
+  const railZ0 = zTop + 0.2;
+  const railZ1 = zLand1 - 0.2;
+  const railD = Math.max(0.4, railZ1 - railZ0);
+  const railMid = (railZ0 + railZ1) / 2;
+  B.box("metal", 0.05, 0.95, railD, cxL + flightW / 2 + 0.03, railTop - 0.48, railMid, 0);
+  B.box("metal", 0.05, 0.95, railD, cxR - flightW / 2 - 0.03, railTop - 0.48, railMid, 0);
+}

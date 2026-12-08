@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Blok Mawar — 3D Floor Plan | FSKM UiTM Jasin</title>
+<meta name="description" content="Interactive 3D floor plan viewer for Blok Mawar, the new four-storey FSKM academic building at UiTM Cawangan Melaka Kampus Jasin. Rotate, zoom and click any room for details.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/styles.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='18' fill='%230a1220'/><text y='.9em' font-size='90' x='50' text-anchor='middle' fill='%23f2c14e'>🌹</text></svg>">
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three.module.js"
+  }
+}
+</script>
+</head>
+<body>
+
+<header class="site-header">
+  <div class="brand">
+    <p class="brand-kicker">Universiti Teknologi MARA · Cawangan Melaka · Kampus Jasin</p>
+    <h1 class="brand-title">Blok Mawar <span>3D Floor Plan</span></h1>
+    <p class="brand-sub">FSKM New Academic Building — 4 storeys · 9,800 m² · explore every room</p>
+  </div>
+  <div class="header-facts">
+    <div class="fact"><b>70×35</b><span>m / floor</span></div>
+    <div class="fact"><b>9</b><span>labs</span></div>
+    <div class="fact"><b>50</b><span>offices</span></div>
+    <div class="fact"><b>34</b><span>Wi-Fi 6E AP</span></div>
+    <div class="fact"><b>24</b><span>CCTV</span></div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <nav class="floor-tabs" role="tablist" aria-label="Select floor" id="floorTabs"></nav>
+
+  <div class="viewer-grid">
+
+    <section>
+      <div class="stats-bar" id="statsBar"></div>
+
+      <div class="plan-card">
+        <div class="plan-toolbar">
+          <div class="hint" id="toolbarHint">
+            <b>Drag</b> rotate · <b>scroll</b> zoom · <b>right-drag</b> pan · <b>click a room</b> for details
+          </div>
+          <div class="zoom-controls">
+            <button class="zbtn zoom-only" id="zoomOut" title="Zoom out" aria-label="Zoom out">−</button>
+            <button class="zbtn zoom-only" id="zoomIn" title="Zoom in" aria-label="Zoom in">+</button>
+            <button class="zbtn wide zoom-only" id="autoRotate" title="Toggle auto rotate">Auto</button>
+            <button class="zbtn wide zoom-only" id="zoomReset" title="Reset view">Reset</button>
+            <button class="zbtn wide walk-btn" id="walkBtn" title="Walk inside the building">Walk inside</button>
+          </div>
+        </div>
+
+        <div class="stage" id="stage">
+          <div class="stage-canvas" id="stageCanvas"></div>
+          <div class="labels" id="labels"></div>
+          <div class="stage-badge" id="stageBadge">Ground Floor</div>
+
+          <div class="walk-overlay" id="walkOverlay" aria-hidden="true">
+            <div class="walk-crosshair"></div>
+            <div class="walk-help">
+              <b>WASD</b> / arrows — walk &nbsp;·&nbsp; <b>Shift</b> — run &nbsp;·&nbsp;
+              <b>Mouse</b> — look &nbsp;·&nbsp; <b>Esc</b> — exit
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="legend">
+        <h3>Room legend</h3>
+        <div class="legend-items" id="legendItems"></div>
+        <p class="legend-note">
+          Each room is extruded from the surveyed floor plan geometry. Per-floor totals for wired drops,
+          Wi-Fi APs, IP CCTV and the distribution closet follow Section 4.1.1 of the network design report;
+          per-room figures are an allocation of those floor totals. VLAN assignments follow the
+          10.55.0.0/16 VLSM plan.
+        </p>
+      </div>
+    </section>
+
+    <aside class="side-panel" id="sidePanel" aria-live="polite">
+      <div class="panel-head">
+        <h2>Room details</h2>
+        <button class="panel-close" id="panelClose" aria-label="Close panel">✕</button>
+      </div>
+      <div class="panel-body" id="panelBody">
+        <div class="panel-empty">
+          <span class="big">Click any room in the 3D model</span>
+          Drag to orbit around the floor, then click a room to see its capacity, cabling, VLAN and
+          distribution closet.
+        </div>
+      </div>
+    </aside>
+
+  </div>
+</main>
+
+<footer class="site-footer">
+  <b>Blok Mawar Network Design &amp; Management</b> — ITT550 · College of Computing, Informatics and
+  Mathematics · Prepared for TS Dr. Azlinda binti Abdul Aziz<br>
+  Muhammad Faez bin Mohd Yahizan · Ahmad Nadzmi bin Amsan · Farish Haqeem bin Faizul Nizam ·
+  Nor Zafran Aqil bin Nor Azam
+</footer>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
