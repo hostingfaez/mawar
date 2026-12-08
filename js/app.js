@@ -592,30 +592,39 @@ function mountMurals(group, rect, doors, seed) {
   const alongX = w >= d;
   const span = alongX ? w : d;
   const wall = alongX ? "n" : "w";
-  const count = span > 16 ? 2 : 1;
-  const panel = Math.min(6.2, span * 0.24);
-  const gap = span / (count + 1);
 
-  for (let i = 0; i < count; i++) {
-    const t = gap * (i + 1);
-    const px = alongX ? rect.x1 + t : rect.x1 + 0.14;
-    const pz = alongX ? rect.z1 + 0.14 : rect.z1 + t;
+  /* door intervals along this wall, in wall-length coords (0..span) */
+  const wallDoors = (doors && doors[wall]) || [];
+  const busy = wallDoors.map(function (dd) {
+    const frac = dd[0], dw = dd[1] || 3.2;
+    const c = frac * span;                            // door centre along the wall
+    return [c - dw / 2 - 0.6, c + dw / 2 + 0.6];      // generous margin
+  }).sort(function (a, b) { return a[0] - b[0]; });
 
-    /* skip if it would sit on top of a doorway */
-    const sideDoors = (doors && doors[wall]) || [];
-    let blocked = false;
-    sideDoors.forEach(function (dd) {
-      const c = alongX ? wx(dd[1]) : wz(dd[1]);
-      const half = (dd[2] || 3.2) / 2 + panel / 2 + 0.4;
-      if (Math.abs((alongX ? px : pz) - c) < half) blocked = true;
-    });
-    if (blocked) continue;
+  /* free stretches of wall between the doorways */
+  const free = [];
+  let cursor = 0.6;
+  busy.forEach(function (iv) {
+    if (iv[0] > cursor) free.push([cursor, iv[0]]);
+    cursor = Math.max(cursor, iv[1]);
+  });
+  if (cursor < span - 0.6) free.push([cursor, span - 0.6]);
+
+  /* one painting centred in each roomy free stretch — never on a door */
+  let idx = 0;
+  free.forEach(function (seg) {
+    const segLen = seg[1] - seg[0];
+    if (segLen < 3.4) return;                        // too small for art
+    const panel = Math.min(6.2, segLen * 0.62);
+    const mid = (seg[0] + seg[1]) / 2;
+    const px = alongX ? rect.x1 + mid : rect.x1 + 0.14;
+    const pz = alongX ? rect.z1 + 0.14 : rect.z1 + mid;
 
     const geo = new THREE.BoxGeometry(
       alongX ? panel : 0.08, 1.35, alongX ? 0.08 : panel
     );
     const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
-      map: muralTex(seed + i),
+      map: muralTex(seed + idx),
     }));
     m.position.set(px, 1.72, pz);
     group.add(m);
@@ -628,7 +637,8 @@ function mountMurals(group, rect, doors, seed) {
     f.position.set(alongX ? px : px + (wall === "w" ? -0.035 : 0.035), 1.72,
                    alongX ? pz - 0.035 : pz);
     group.add(f);
-  }
+    idx++;
+  });
 }
 
 /* Shared wall material — created once, never disposed. */
@@ -728,38 +738,28 @@ function makeRoom(room) {
 }
 
 /* Wi-Fi APs and CCTV cameras, mounted high on walls — the building's
- * network and security kit made visible while walking through. */
+ * network and security kit made visible while walking through. One AP
+ * (and one camera) per real room so they are seen everywhere, not just
+ * in a couple of showpieces. */
 function placeInfra(group, floor) {
   const ib = createBuilder({ collide: false });
-  const rooms = (floor.rooms || []).map(function (r) {
-    return {
-      id: r.id, type: r.type,
-      rect: { x1: wx(r.x[0]), z1: wz(r.x[1]), x2: wx(r.x[2]), z2: wz(r.x[3]) },
-    };
-  });
-  function area(r) { return (r.rect.x2 - r.rect.x1) * (r.rect.z2 - r.rect.z1); }
-  rooms.sort(function (a, b) { return area(b) - area(a); });
+  (floor.rooms || []).forEach(function (r) {
+    /* stair cores hold no network kit */
+    if (r.furn && r.furn.kind === "stair") return;
 
-  /* two access points on the north walls of the biggest data-ish rooms */
-  rooms.filter(function (r) {
-    return r.type === "lab" || r.type === "common" || r.type === "network";
-  }).slice(0, 2).forEach(function (r) {
-    const cx = (r.rect.x1 + r.rect.x2) / 2;
-    accessPoint(ib, cx, 2.38, r.rect.z1 + 0.24, 0);        // face +z into room
-    /* a second one on the south wall if the room is wide enough */
-    if (area(r) > 90) accessPoint(ib, cx, 2.38, r.rect.z2 - 0.24, Math.PI);
-  });
+    const rect = { x1: wx(r.x[0]), z1: wz(r.x[1]), x2: wx(r.x[2]), z2: wz(r.x[3]) };
+    const w = rect.x2 - rect.x1, d = rect.z2 - rect.z1;
+    const area = w * d;
+    if (area < 22) return;                        // skip cupboards
+    const cx = (rect.x1 + rect.x2) / 2, cz = (rect.z1 + rect.z2) / 2;
 
-  /* two CCTV cameras mounted flat on side walls, aimed across the room */
-  rooms.filter(function (r) {
-    return r.type === "common" || r.type === "network" || r.type === "hall";
-  }).slice(0, 2).forEach(function (r, i) {
-    const cz = (r.rect.z1 + r.rect.z2) / 2;
-    if (i % 2 === 0) {
-      cctvCam(ib, r.rect.x2 - 0.05, 2.45, cz, Math.PI / 2);    // east wall, aim west into room
-    } else {
-      cctvCam(ib, r.rect.x1 + 0.05, 2.45, cz, -Math.PI / 2);   // west wall, aim east into room
-    }
+    /* access point on the north wall (and a second on the south if large) */
+    accessPoint(ib, cx, 2.38, rect.z1 + 0.22, 0);                    // face +z into room
+    if (area > 90) accessPoint(ib, cx, 2.38, rect.z2 - 0.22, Math.PI);
+
+    /* CCTV on the east wall, aimed west across the room (and west wall if large) */
+    cctvCam(ib, rect.x2 - 0.05, 2.45, cz, Math.PI / 2);             // east wall, aim west
+    if (area > 90) cctvCam(ib, rect.x1 + 0.05, 2.45, cz, -Math.PI / 2);
   });
 
   group.add(ib.build());
