@@ -37,6 +37,12 @@ const MAT_DEFS = {
   soil:    { color: 0x402619, roughness: 1.0, metalness: 0.00 },
   stair:   { color: 0x9fadc2, roughness: 0.62, metalness: 0.12 },
   metal:   { color: 0x93a2b8, roughness: 0.32, metalness: 0.80 },
+  glass:   { color: 0x9fd4ee, roughness: 0.06, metalness: 0.15,
+             transparent: true, opacity: 0.26 },
+  sign:    { color: 0x1f3d6b, roughness: 0.38, metalness: 0.24 },
+  signLit: { color: 0x2f7fe0, roughness: 0.3, metalness: 0.15,
+             emissive: 0x2f7fe0, emissiveIntensity: 0.85 },
+  rug:     { color: 0x8a3f4c, roughness: 0.98, metalness: 0.0 },
 };
 
 const MAT_CACHE = {};
@@ -177,7 +183,7 @@ function workstation(B, cx, cz, a) {
 
   /* chair sits behind the desk, in the same rotated frame */
   const cc = Math.cos(a), ss = Math.sin(a);
-  taskChair(B, cx - 0.72 * ss, cz + 0.72 * cc, a + Math.PI);
+  taskChair(B, cx - 0.72 * ss, cz + 0.72 * cc, a);
 }
 
 function taskChair(B, cx, cz, a) {
@@ -273,7 +279,7 @@ function roundTable(B, cx, cz, r, chairs, faceOut) {
     const d = r + 0.58;
     const x = cx + Math.cos(ang) * d;
     const z = cz + Math.sin(ang) * d;
-    taskChair(B, x, z, faceOut === false ? ang + Math.PI : -ang + Math.PI / 2);
+    taskChair(B, x, z, faceOut ? -Math.PI / 2 - ang : Math.PI / 2 - ang);
   }
 }
 
@@ -586,22 +592,46 @@ export function furnishRoom(B, room, rect, keep) {
     }
 
     case "reception": {
-      // L-shaped counter near the entrance
-      const cx = rect.x1 + (rect.x2 - rect.x1) * 0.42;
-      const cz = rect.z1 + (rect.z2 - rect.z1) * 0.34;
-      if (free(cx, cz, 2.2, 1.6, keep)) {
-        B.box("desk", 3.4, 1.05, 0.80, cx, 0.525, cz, 0);
-        B.box("desk", 0.80, 1.05, 2.0, cx - 1.30, 0.525, cz + 1.10, 0);
-        B.box("screen", 1.1, 0.62, 0.06, cx + 0.5, 1.42, cz - 0.18, 0);
-        B.box("metal", 0.30, 0.24, 0.04, cx + 0.5, 1.05, cz - 0.24, 0);
+      /* straight reception counter, faced with a wood front and a
+         raised transaction top — no L-bend */
+      const cx = rect.x1 + (rect.x2 - rect.x1) * 0.46;
+      const cz = rect.z1 + (rect.z2 - rect.z1) * 0.30;
+      if (free(cx, cz, 2.4, 1.1, keep)) {
+        B.box("woodDark", 3.6, 1.06, 0.78, cx, 0.53, cz, 0);
+        B.box("deskTop", 3.78, 0.07, 0.94, cx, 1.095, cz, 0);   // top
+        B.box("deskTop", 3.78, 0.06, 0.26, cx, 1.30, cz - 0.31, 0); // raised lip
+        B.box("metal", 0.07, 0.06, 0.60, cx - 1.55, 1.145, cz, 0);   // feet
+        B.box("metal", 0.07, 0.06, 0.60, cx + 1.55, 1.145, cz, 0);
+        /* receptionist side */
+        B.box("screen", 1.02, 0.58, 0.06, cx + 0.55, 1.46, cz + 0.20, 0);
+        B.box("bezel", 1.12, 0.66, 0.05, cx + 0.55, 1.46, cz + 0.245, 0);
+        B.box("metal", 0.10, 0.22, 0.05, cx + 0.55, 1.20, cz + 0.24, 0);
+        B.box("bezel", 0.38, 0.022, 0.15, cx + 0.05, 1.14, cz + 0.16, 0);
+        B.box("white", 0.20, 0.03, 0.28, cx - 0.55, 1.145, cz + 0.12, 0);
+        taskChair(B, cx + 0.55, cz + 1.15, 0);
       }
-      // waiting area
-      if (free(rect.x1 + 3.0, rect.z2 - 2.6, 1.4, 0.7, keep)) sofa(B, rect.x1 + 3.0, rect.z2 - 2.6, Math.PI, 2.4);
-      if (free(rect.x1 + 3.0, rect.z2 - 5.4, 1.4, 0.7, keep)) sofa(B, rect.x1 + 3.0, rect.z2 - 5.4, Math.PI, 2.4);
-      if (free(rect.x2 - 3.2, rect.z2 - 3.4, 1.3, 1.3, keep)) roundTable(B, rect.x2 - 3.2, rect.z2 - 3.4, 0.6, 3, false);
-      if (free(rect.x1 + 1.4, rect.z1 + 1.6, 0.6, 0.6, keep)) plant(B, rect.x1 + 1.4, rect.z1 + 1.6);
-      if (free(rect.x2 - 1.4, rect.z1 + 1.6, 0.6, 0.6, keep)) plant(B, rect.x2 - 1.4, rect.z1 + 1.6);
-      if (free(rect.x2 - 1.6, rect.z2 - 1.6, 0.6, 0.6, keep)) plant(B, rect.x2 - 1.6, rect.z2 - 1.6);
+
+      /* entrance portal on the south wall: glass leaves, frame, sign */
+      const ex = rect.x1 + (rect.x2 - rect.x1) * 0.5;
+      const ez = rect.z2 - 0.12;
+      B.box("sign", 5.6, 0.28, 0.22, ex, 2.52, ez, 0);          // header beam
+      B.box("signLit", 3.2, 0.20, 0.08, ex, 2.52, ez - 0.13, 0); // lit sign band
+      B.box("metal", 0.14, 2.30, 0.20, ex - 2.72, 1.45, ez, 0);  // jambs
+      B.box("metal", 0.14, 2.30, 0.20, ex + 2.72, 1.45, ez, 0);
+      B.box("metal", 0.14, 2.30, 0.16, ex, 1.45, ez, 0);         // mullion
+      B.box("glass", 2.55, 2.15, 0.05, ex - 1.36, 1.42, ez, 0);  // leaves
+      B.box("glass", 2.55, 2.15, 0.05, ex + 1.36, 1.42, ez, 0);
+      B.box("metal", 0.06, 0.95, 0.10, ex - 0.18, 1.15, ez - 0.10, 0);  // pulls
+      B.box("metal", 0.06, 0.95, 0.10, ex + 0.18, 1.15, ez - 0.10, 0);
+      B.box("rug", 4.6, 0.025, 1.5, ex, 0.32, ez + 1.05, 0);  // entrance mat
+
+      /* waiting area */
+      if (free(rect.x1 + 3.2, rect.z2 - 3.0, 1.5, 0.8, keep)) sofa(B, rect.x1 + 3.2, rect.z2 - 3.0, Math.PI, 2.4);
+      if (free(rect.x1 + 3.2, rect.z2 - 5.8, 1.5, 0.8, keep)) sofa(B, rect.x1 + 3.2, rect.z2 - 5.8, Math.PI, 2.4);
+      if (free(rect.x2 - 3.4, rect.z2 - 3.6, 1.4, 1.4, keep)) roundTable(B, rect.x2 - 3.4, rect.z2 - 3.6, 0.6, 3, false);
+      if (free(rect.x1 + 1.5, rect.z1 + 1.8, 0.6, 0.6, keep)) plant(B, rect.x1 + 1.5, rect.z1 + 1.8);
+      if (free(rect.x2 - 1.5, rect.z1 + 1.8, 0.6, 0.6, keep)) plant(B, rect.x2 - 1.5, rect.z1 + 1.8);
+      if (free(rect.x2 - 1.7, rect.z2 - 1.8, 0.6, 0.6, keep)) plant(B, rect.x2 - 1.7, rect.z2 - 1.8);
       break;
     }
 

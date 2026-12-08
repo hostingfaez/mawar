@@ -33,16 +33,16 @@ const TYPE_META = {
  * floor, stair-b only exists on the ground plan, stair-c occupies its
  * own cell between the IDF and the south band. */
 const CORE_A = {
-  id: "stair-a", x: [225, 115, 335, 170],
+  id: "stair-a", coreKey: "stair-a", x: [225, 115, 335, 170],
   doors: [["s", 280, 3]],
 };
 const CORE_B = {
-  id: "stair-b", x: [400, 145, 460, 200],
+  id: "stair-b", coreKey: "stair-b", x: [400, 145, 460, 200],
   doors: [["w", 172, 3]],
 };
 
 const STAIR_C = {
-  id: "stair-c", type: "core", name: "East Stair Core",
+  id: "stair-c", coreKey: "stair-c", type: "core", name: "East Stair Core",
   x: [631, 200, 717, 247],
   noLabel: true,
   pcs: 0, drops: 0, ap: 0, cctv: 0,

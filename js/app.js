@@ -530,7 +530,7 @@ function buildFloor(floor) {
     /* a room that *is* a stair core still needs a storey trigger */
     if (room.furn && room.furn.kind === "stair") {
       const L = stairLayout(rect);
-      stairTriggers.push({ id: room.id, up: L.top, down: L.bottom, mid: L.mid });
+      stairTriggers.push({ id: room.id, coreKey: room.coreKey || room.id, up: L.top, down: L.bottom, mid: L.mid });
       stairSurfaces.push(L);
     }
   });
@@ -552,7 +552,7 @@ function buildFloor(floor) {
 
     /* the two points of the flight where a walker changes storey */
     const L = stairLayout(rect);
-    stairTriggers.push({ id: c.id, up: L.top, down: L.bottom, mid: L.mid });
+    stairTriggers.push({ id: c.id, coreKey: c.coreKey || c.id, up: L.top, down: L.bottom, mid: L.mid });
     stairSurfaces.push(L);
   });
 
@@ -689,11 +689,13 @@ function changeStorey(delta) {
   if (n < 0 || n >= FLOORS.length) return false;
 
   /* remember which stair core we used, so we land on the same one */
-  const used = promptCore ? promptCore.id : null;
+  const used = promptCore ? (promptCore.coreKey || promptCore.id) : null;
   selectFloor(FLOORS[n].id);
 
-  const trig = (walk.stairTriggers || []).find(function (t) { return t.id === used; });
-  const target = trig ? trig.mid : null;
+  /* land at the head of the flight when climbing, at its foot when
+     descending — never stranded on the half-landing */
+  const trig = (walk.stairTriggers || []).find(function (t) { return (t.coreKey || t.id) === used; });
+  const target = trig ? (delta > 0 ? trig.up : trig.down) : null;
   walk.spawn(
     target ? target.x : camera.position.x,
     target ? target.z : camera.position.z,
@@ -754,12 +756,33 @@ function showStairPrompt(core, dir) {
   else other.style.display = "none";
 
   stairPromptEl.classList.add("show");
+  if (walk) walk.frozen = true;      // the dialog owns the arrow keys
 }
 
 function hideStairPrompt() {
   promptCore = null;
   if (stairPromptEl) stairPromptEl.classList.remove("show");
+  if (walk) walk.frozen = false;
 }
+
+/* while the dialog is up the arrows answer it instead of walking */
+window.addEventListener("keydown", function (e) {
+  if (!stairPromptEl || !stairPromptEl.classList.contains("show")) return;
+  /* the arrows pick a DIRECTION, not a button — up always goes up */
+  if (e.key === "ArrowUp") {
+    e.preventDefault();
+    if (changeStorey(1)) hideStairPrompt();
+  } else if (e.key === "ArrowDown") {
+    e.preventDefault();
+    if (changeStorey(-1)) hideStairPrompt();
+  } else if (e.key === "Enter" || e.key === "ArrowRight") {
+    e.preventDefault();
+    document.getElementById("stairYes").click();
+  } else if (e.key === "Escape" || e.key === "ArrowLeft") {
+    e.preventDefault();
+    document.getElementById("stairNo").click();
+  }
+});
 
 document.getElementById("stairYes").addEventListener("click", function () {
   const dir = stairQuestionEl.textContent.indexOf("up") >= 0 ? 1 : -1;

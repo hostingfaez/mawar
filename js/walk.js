@@ -45,6 +45,7 @@ export class WalkController {
     this.count = 0;
 
     this.enabled = false;
+    this.frozen = false;    // true while a dialog owns the keyboard
     this.locked = false;
     this.onLockChange = opts.onLockChange || null;
 
@@ -207,6 +208,16 @@ export class WalkController {
 
   update(dt) {
     if (!this.enabled) return;
+    if (this.frozen) {
+      /* a dialog owns the keys — coast to a stop instead of walking */
+      this.vel.x *= 0.8; this.vel.z *= 0.8;
+      this.bobY += (0 - this.bobY) * 0.2;
+      this.bobX += (0 - this.bobX) * 0.2;
+      this.roll += (0 - this.roll) * 0.2;
+      this.fovBoost += (0 - this.fovBoost) * 0.12;
+      this._apply();
+      return;
+    }
     dt = Math.min(dt, 0.06);
 
     const K = this.keys;
