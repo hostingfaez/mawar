@@ -70,6 +70,76 @@ let walkLight = null;
 let walk = null;            // first-person controller
 let mode = "orbit";         // "orbit" | "walk"
 
+/* ---------- textures ---------- */
+
+let FLOOR_TEX = null;
+function getFloorTexture() {
+  if (!FLOOR_TEX) FLOOR_TEX = makeFloorTexture();
+  return FLOOR_TEX;
+}
+
+/** a soft tile grid, drawn once and reused */
+function makeFloorTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d");
+  g.fillStyle = "#f2f5fa";
+  g.fillRect(0, 0, 256, 256);
+  /* subtle tonal variation per tile */
+  for (let ty = 0; ty < 2; ty++) {
+    for (let tx = 0; tx < 2; tx++) {
+      const v = 226 + Math.random() * 26;
+      g.fillStyle = "rgb(" + v + "," + (v + 5) + "," + (v + 12) + ")";
+      g.fillRect(tx * 128, ty * 128, 128, 128);
+    }
+  }
+  /* visible tile joints */
+  g.strokeStyle = "rgba(108,126,152,0.85)";
+  g.lineWidth = 4;
+  for (let i = 0; i <= 2; i++) {
+    g.beginPath(); g.moveTo(i * 128, 0); g.lineTo(i * 128, 256); g.stroke();
+    g.beginPath(); g.moveTo(0, i * 128); g.lineTo(256, i * 128); g.stroke();
+  }
+  /* fine speckle so it is not plastic-flat */
+  for (let i = 0; i < 900; i++) {
+    const x = Math.random() * 256, y = Math.random() * 256;
+    const r = 1 + Math.random() * 3;
+    g.fillStyle = "rgba(120,140,170," + (Math.random() * 0.16).toFixed(3) + ")";
+    g.beginPath(); g.arc(x, y, r, 0, 6.284); g.fill();
+    g.fillStyle = "rgba(255,255,255," + (Math.random() * 0.18).toFixed(3) + ")";
+    g.beginPath(); g.arc(x + 1, y + 1, r, 0, 6.284); g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(34, 17);
+  t.anisotropy = 8;
+  return t;
+}
+
+/** a light ceiling panel grid */
+function makeCeilingTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d");
+  g.fillStyle = "#e8edf4";
+  g.fillRect(0, 0, 256, 256);
+  g.strokeStyle = "rgba(150,168,192,0.75)";
+  g.lineWidth = 3;
+  for (let i = 0; i <= 2; i++) {
+    g.beginPath(); g.moveTo(i * 128, 0); g.lineTo(i * 128, 256); g.stroke();
+    g.beginPath(); g.moveTo(0, i * 128); g.lineTo(256, i * 128); g.stroke();
+  }
+  for (let i = 0; i < 300; i++) {
+    const x = Math.random() * 256, y = Math.random() * 256;
+    g.fillStyle = "rgba(120,140,170," + (Math.random() * 0.08).toFixed(3) + ")";
+    g.beginPath(); g.arc(x, y, 2 + Math.random() * 5, 0, 6.284); g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(20, 10);
+  return t;
+}
+
 function initGL() {
   try {
     renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
@@ -87,7 +157,9 @@ function initGL() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(stage.clientWidth, stage.clientHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.06;
+  renderer.toneMappingExposure = 1.02;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   stageCanvas.appendChild(renderer.domElement);
 
   scene = new THREE.Scene();
@@ -107,23 +179,47 @@ function initGL() {
 
   raycaster = new THREE.Raycaster();
 
-  /* lights */
-  scene.add(new THREE.HemisphereLight(0xcfe2ff, 0x0a1220, 0.95));
-  const key = new THREE.DirectionalLight(0xffffff, 1.25);
-  key.position.set(45, 70, 35);
+  /* lights — a warm key that casts shadows, a cool fill, and enough
+     ambient that the interiors never go black */
+  scene.add(new THREE.HemisphereLight(0xdceaff, 0x4a5568, 0.85));
+  scene.add(new THREE.AmbientLight(0xffffff, 0.18));
+
+  const key = new THREE.DirectionalLight(0xfff4e2, 1.35);
+  key.position.set(58, 88, 46);
+  key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.camera.left = -58;
+  key.shadow.camera.right = 58;
+  key.shadow.camera.top = 58;
+  key.shadow.camera.bottom = -58;
+  key.shadow.camera.near = 1;
+  key.shadow.camera.far = 260;
+  key.shadow.bias = -0.0007;
+  key.shadow.normalBias = 0.022;
   scene.add(key);
-  const fill = new THREE.DirectionalLight(0x8fbaff, 0.45);
-  fill.position.set(-50, 30, -40);
+  scene.add(key.target);
+
+  const fill = new THREE.DirectionalLight(0x9dc4ff, 0.5);
+  fill.position.set(-52, 34, -42);
   scene.add(fill);
 
-  /* base slab under the whole footprint */
+  const rim = new THREE.DirectionalLight(0xcfe4ff, 0.28);
+  rim.position.set(-18, 26, 58);
+  scene.add(rim);
+
+  /* base slab under the whole footprint — tiled so the floor reads as
+     a real surface rather than a flat colour */
   const slabW = 70 + 2.4;
   const slabD = 35 + 2.4;
   const slab = new THREE.Mesh(
     new THREE.BoxGeometry(slabW, 0.5, slabD),
-    new THREE.MeshStandardMaterial({ color: 0xdfe3e9, roughness: 0.9, metalness: 0.02 })
+    new THREE.MeshStandardMaterial({
+      color: 0xd7dde6, roughness: 0.92, metalness: 0.03,
+      map: makeFloorTexture(),
+    })
   );
   slab.position.y = -0.25;
+  slab.receiveShadow = true;
   scene.add(slab);
 
   /* subtle ground grid */
@@ -142,13 +238,43 @@ function initGL() {
   scene.add(foot);
 
   /* ceiling — visible only while walking inside so the orbit view
-     of the floor plan stays open from above. Unlit so the underside
-     stays bright instead of picking up the dark hemisphere floor colour */
-  ceilingMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(70 + 2.4, 0.16, 35 + 2.4),
-    new THREE.MeshBasicMaterial({ color: 0xd9e0e9 })
+     of the floor plan stays open from above. Unlit slab plus a grid of
+     recessed light panels, so the interior reads as a real ceiling */
+  ceilingMesh = new THREE.Group();
+
+  const ceilSlab = new THREE.Mesh(
+    new THREE.BoxGeometry(70 + 2.4, 0.18, 35 + 2.4),
+    new THREE.MeshStandardMaterial({
+      color: 0xf2f6fb, roughness: 0.95, metalness: 0.0,
+      emissive: 0xc3d2e6, emissiveIntensity: 0.92,
+      map: makeCeilingTexture(),
+    })
   );
-  ceilingMesh.position.y = TOP + 0.08;
+  ceilSlab.position.y = TOP + 0.09;
+  ceilSlab.receiveShadow = true;
+  ceilingMesh.add(ceilSlab);
+
+  /* recessed luminaires */
+  const panelGeo = new THREE.BoxGeometry(2.2, 0.07, 1.05);
+  const panelMat = new THREE.MeshStandardMaterial({
+    color: 0xfff6e4, emissive: 0xfff0d2, emissiveIntensity: 1.15,
+    roughness: 0.45, metalness: 0.0,
+  });
+  const trimGeo = new THREE.BoxGeometry(2.5, 0.06, 1.32);
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xc3ccd8, roughness: 0.6, metalness: 0.1 });
+  for (let ix = -3; ix <= 3; ix++) {
+    for (let iz = -1; iz <= 1; iz++) {
+      const x = ix * 9.2;
+      const z = iz * 10.4;
+      const trim = new THREE.Mesh(trimGeo, trimMat);
+      trim.position.set(x, TOP + 0.02, z);
+      ceilingMesh.add(trim);
+      const panel = new THREE.Mesh(panelGeo, panelMat);
+      panel.position.set(x, TOP - 0.01, z);
+      ceilingMesh.add(panel);
+    }
+  }
+
   ceilingMesh.visible = false;
   scene.add(ceilingMesh);
 
@@ -214,6 +340,8 @@ function buildWalls(group, rect, doors, mat) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(len, WALL_H, T), mat);
       m.position.set((s[0] + s[1]) / 2, hy, z);
       m.userData.keepMat = true;
+      m.castShadow = true;
+      m.receiveShadow = true;
       group.add(m);
       if (WALL_COLLISION) colliders.push({
         x1: s[0], z1: z - T / 2, x2: s[1], z2: z + T / 2,
@@ -229,6 +357,8 @@ function buildWalls(group, rect, doors, mat) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(T, WALL_H, len), mat);
       m.position.set(x, hy, (s[0] + s[1]) / 2);
       m.userData.keepMat = true;
+      m.castShadow = true;
+      m.receiveShadow = true;
       group.add(m);
       if (WALL_COLLISION) colliders.push({
         x1: x - T / 2, z1: s[0], x2: x + T / 2, z2: s[1],
@@ -280,13 +410,15 @@ function makeRoom(room) {
 
   /* floor plate — the coloured room area */
   const plateMat = new THREE.MeshStandardMaterial({
-    color: color, roughness: 0.55, metalness: 0.05,
-    transparent: true, opacity: 0.92,
-    emissive: color, emissiveIntensity: 0.0
+    color: color, roughness: 0.62, metalness: 0.05,
+    transparent: true, opacity: 0.9,
+    emissive: color, emissiveIntensity: 0.0,
+    map: getFloorTexture(),
   });
   const plate = new THREE.Mesh(new THREE.BoxGeometry(w, PLATE_H, d), plateMat);
   plate.position.set(cx, SLAB_TOP + PLATE_H / 2, cz);
   plate.userData.roomId = room.id;
+  plate.receiveShadow = true;
   group.add(plate);
 
   /* crisp outline on the plate edge */
@@ -360,6 +492,8 @@ function buildFloor(floor) {
   /* everything a walker can bump into */
   const colliders = [];
   const roomRects = [];
+  const stairTriggers = [];
+  const stairSurfaces = [];
 
   /* furniture must never sit in a doorway — turn each opening into a
      small keep-out box before laying the room out */
@@ -392,11 +526,16 @@ function buildFloor(floor) {
     furnishRoom(fb, room, rect, keep.concat(doorZones(room, rect)));
     floorGroup.add(fb.build());
     colliders.push.apply(colliders, fb.colliders());
+
+    /* a room that *is* a stair core still needs a storey trigger */
+    if (room.furn && room.furn.kind === "stair") {
+      const L = stairLayout(rect);
+      stairTriggers.push({ id: room.id, up: L.top, down: L.bottom, mid: L.mid });
+      stairSurfaces.push(L);
+    }
   });
 
   /* stair cores: their own enclosure walls with a doorway, plus flight */
-  const stairTriggers = [];
-  const stairSurfaces = [];
   (floor.cores || []).forEach(function (c) {
     const rect = {
       x1: wx(c.x[0]), z1: wz(c.x[1]),
@@ -526,7 +665,6 @@ function updateLabels() {
 
 let lastT = performance.now();
 let walkRoomId = null;
-let stairZone = null;          // which stair zone the walker is standing in
 let storeyLock = 0;            // blocks instant bounce after a transition
 
 /* which room is the walker standing in? */
@@ -551,7 +689,7 @@ function changeStorey(delta) {
   if (n < 0 || n >= FLOORS.length) return false;
 
   /* remember which stair core we used, so we land on the same one */
-  const used = stairZone ? stairZone.id : null;
+  const used = promptCore ? promptCore.id : null;
   selectFloor(FLOORS[n].id);
 
   const trig = (walk.stairTriggers || []).find(function (t) { return t.id === used; });
@@ -562,18 +700,21 @@ function changeStorey(delta) {
     walk.yaw, walk.pitch
   );
 
-  stairZone = null;
-  storeyLock = 1.1;            // a moment to settle before triggers fire again
+  promptCore = null;
+  storeyLock = 1.1;            // a moment to settle before the prompt returns
   return true;
 }
 
 /* walking onto the head of a flight goes up, onto its foot goes down */
+/* Walking onto a flight asks before changing storey — nothing moves
+   unless the walker says yes. */
 function checkStairTriggers() {
-  if (!walk || !walk.stairTriggers || !walk.stairTriggers.length) return;
-  if (storeyLock > 0) return;
-
+  if (!walk || !walk.stairTriggers || !walk.stairTriggers.length) {
+    hideStairPrompt();
+    return;
+  }
   const x = camera.position.x, z = camera.position.z;
-  const R = 1.35;
+  const R = 1.6;
   let hit = null, dir = 0;
 
   for (let i = 0; i < walk.stairTriggers.length; i++) {
@@ -582,17 +723,53 @@ function checkStairTriggers() {
     if (Math.hypot(x - t.down.x, z - t.down.z) < R) { hit = t; dir = -1; break; }
   }
 
-  /* only fires on entering a zone, never while standing still in it */
-  const key = hit ? hit.id + (dir > 0 ? ":up" : ":down") : null;
-  if (key === stairKey) return;
-  stairKey = key;
-
-  if (hit && dir !== 0) {
-    stairZone = hit;
-    changeStorey(dir);
-  }
+  if (!hit) { hideStairPrompt(); return; }
+  showStairPrompt(hit, dir);
 }
-let stairKey = null;
+
+/* ---------- stair prompt ---------- */
+
+const stairPromptEl = document.getElementById("stairPrompt");
+const stairQuestionEl = document.getElementById("stairQuestion");
+let promptCore = null;
+
+function floorLabel(delta) {
+  const i = FLOORS.findIndex(function (f) { return f.id === currentFloor.id; });
+  const n = i + delta;
+  return (n >= 0 && n < FLOORS.length) ? FLOORS[n].label : null;
+}
+
+function showStairPrompt(core, dir) {
+  const up = floorLabel(1), down = floorLabel(-1);
+  const askUp = dir > 0;
+  promptCore = core;
+  stairQuestionEl.textContent = askUp ? "Want to go up?" : "Want to go down?";
+  stairPromptEl.querySelector("#stairYes").textContent =
+    askUp ? (up ? "Yes — go up to " + up : "Already at the top") : (down ? "Yes — go down to " + down : "Already at the ground floor");
+  stairPromptEl.querySelector("#stairYes").disabled = !(askUp ? up : down);
+
+  const other = stairPromptEl.querySelector("#stairOther");
+  if (askUp && down) { other.style.display = ""; other.textContent = "Go down to " + down; other.dataset.dir = "-1"; }
+  else if (!askUp && up) { other.style.display = ""; other.textContent = "Go up to " + up; other.dataset.dir = "1"; }
+  else other.style.display = "none";
+
+  stairPromptEl.classList.add("show");
+}
+
+function hideStairPrompt() {
+  promptCore = null;
+  if (stairPromptEl) stairPromptEl.classList.remove("show");
+}
+
+document.getElementById("stairYes").addEventListener("click", function () {
+  const dir = stairQuestionEl.textContent.indexOf("up") >= 0 ? 1 : -1;
+  if (changeStorey(dir)) hideStairPrompt();
+});
+document.getElementById("stairNo").addEventListener("click", hideStairPrompt);
+document.getElementById("stairOther").addEventListener("click", function (e) {
+  const dir = parseInt(e.currentTarget.dataset.dir, 10);
+  if (changeStorey(dir)) hideStairPrompt();
+});
 
 function animate() {
   requestAnimationFrame(animate);
@@ -696,7 +873,7 @@ function selectFloor(id) {
   /* still walking: drop the walker into the new storey */
   if (mode === "walk") {
     walkRoomId = null;
-    stairKey = null;
+    hideStairPrompt();
     const p = pickSpawn();
     walk.spawn(p.x, p.z, walk.yaw, walk.pitch);
   }
@@ -823,8 +1000,6 @@ function setMode(next) {
     walk.spawn(p.x, p.z, 0, -0.16);
     walk.setEnabled(true);
     labelsEl.style.display = "none";
-    stairKey = null;
-    stairZone = null;
     storeyLock = 1.0;
   } else {
     if (ceilingMesh) ceilingMesh.visible = false;
@@ -832,6 +1007,7 @@ function setMode(next) {
     walk.setEnabled(false);
     labelsEl.style.display = "";
     walkRoomId = null;
+    hideStairPrompt();
 
     Object.keys(roomObjs).forEach(function (k) { roomObjs[k].volume.visible = true; });
 

@@ -13,24 +13,30 @@ import { mergeGeometries } from "../vendor/BufferGeometryUtils.js";
 /* ---------- materials (module-level cache, never disposed) ---------- */
 
 const MAT_DEFS = {
-  desk:    { color: 0xdfe7f2, roughness: 0.72, metalness: 0.05 },
-  chair:   { color: 0x33445e, roughness: 0.86, metalness: 0.04 },
-  screen:  { color: 0x0b1524, roughness: 0.32, metalness: 0.20,
-             emissive: 0x1f6fb5, emissiveIntensity: 0.9 },
-  board:   { color: 0x0a1424, roughness: 0.30, metalness: 0.18,
-             emissive: 0x2e86d8, emissiveIntensity: 1.15 },
-  white:   { color: 0xeef3fa, roughness: 0.62, metalness: 0.04 },
-  rack:    { color: 0x161f2f, roughness: 0.50, metalness: 0.55 },
-  rackfac: { color: 0x0a0f18, roughness: 0.45, metalness: 0.50 },
-  led:     { color: 0x0a1524, roughness: 0.40, metalness: 0.30,
-             emissive: 0x35e0a0, emissiveIntensity: 1.5 },
-  wood:    { color: 0xb07f4e, roughness: 0.72, metalness: 0.02 },
+  desk:    { color: 0xdfe7f2, roughness: 0.66, metalness: 0.06 },
+  deskTop: { color: 0xf1f5fa, roughness: 0.42, metalness: 0.10 },
+  chair:   { color: 0x33445e, roughness: 0.84, metalness: 0.05 },
+  cushion: { color: 0x6a82a6, roughness: 0.96, metalness: 0.00 },
+  screen:  { color: 0x0b1524, roughness: 0.26, metalness: 0.25,
+             emissive: 0x2b82d8, emissiveIntensity: 1.1 },
+  bezel:   { color: 0x151d2b, roughness: 0.36, metalness: 0.38 },
+  board:   { color: 0x0a1424, roughness: 0.28, metalness: 0.20,
+             emissive: 0x2e86d8, emissiveIntensity: 1.2 },
+  white:   { color: 0xeef3fa, roughness: 0.52, metalness: 0.05 },
+  rack:    { color: 0x161f2f, roughness: 0.42, metalness: 0.62 },
+  rackfac: { color: 0x0a0f18, roughness: 0.34, metalness: 0.55 },
+  led:     { color: 0x0a1524, roughness: 0.32, metalness: 0.32,
+             emissive: 0x35e0a0, emissiveIntensity: 1.9 },
+  wood:    { color: 0xb07f4e, roughness: 0.62, metalness: 0.03 },
+  woodDark:{ color: 0x8a5c34, roughness: 0.68, metalness: 0.03 },
   sofa:    { color: 0x3d6f9e, roughness: 0.90, metalness: 0.00 },
-  part:    { color: 0xc9d3e2, roughness: 0.80, metalness: 0.03 },
-  plant:   { color: 0x2f9e63, roughness: 0.90, metalness: 0.00 },
-  pot:     { color: 0x8d5a3b, roughness: 0.85, metalness: 0.00 },
-  stair:   { color: 0x9fadc2, roughness: 0.80, metalness: 0.06 },
-  metal:   { color: 0x93a2b8, roughness: 0.40, metalness: 0.70 },
+  part:    { color: 0xc9d3e2, roughness: 0.72, metalness: 0.04 },
+  plant:   { color: 0x2f9e63, roughness: 0.88, metalness: 0.00 },
+  plant2:  { color: 0x227a4a, roughness: 0.90, metalness: 0.00 },
+  pot:     { color: 0x8d5a3b, roughness: 0.74, metalness: 0.03 },
+  soil:    { color: 0x402619, roughness: 1.0, metalness: 0.00 },
+  stair:   { color: 0x9fadc2, roughness: 0.62, metalness: 0.12 },
+  metal:   { color: 0x93a2b8, roughness: 0.32, metalness: 0.80 },
 };
 
 const MAT_CACHE = {};
@@ -116,6 +122,8 @@ export function createBuilder(opts) {
         }
         const mesh = new THREE.Mesh(geo, getMat(k));
         mesh.userData.keepMat = true;      // shared material — never dispose
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
         group.add(mesh);
       }
       bins.clear();
@@ -141,69 +149,128 @@ function place(B, cx, cz, a) {
 
 function workstation(B, cx, cz, a) {
   const p = place(B, cx, cz, a);
-  // desk
-  p("desk", 1.42, 0.06, 0.72, 0, 0.72, 0);
-  p("desk", 0.06, 0.69, 0.72, -0.68, 0.345, 0);
-  p("desk", 0.06, 0.69, 0.72, 0.68, 0.345, 0);
-  // monitor + stand + keyboard
-  p("screen", 0.56, 0.34, 0.05, 0, 1.03, -0.20);
-  p("metal", 0.14, 0.26, 0.04, 0, 0.87, -0.20);
-  p("metal", 0.36, 0.03, 0.16, 0, 0.77, -0.10);
-  // chair
-  p("chair", 0.46, 0.07, 0.46, 0, 0.45, 0.64);
-  p("chair", 0.46, 0.52, 0.07, 0, 0.73, 0.86);
-  p("metal", 0.09, 0.40, 0.09, 0, 0.22, 0.64);
-  p("metal", 0.44, 0.05, 0.44, 0, 0.04, 0.64);
+  /* desk — top, modesty panel, end panels, drawer pedestal */
+  p("deskTop", 1.46, 0.05, 0.76, 0, 0.735, 0);
+  p("desk", 1.36, 0.42, 0.05, 0, 0.50, -0.33);     // modesty panel
+  p("desk", 0.05, 0.71, 0.72, -0.70, 0.355, 0);     // end panel
+  p("desk", 0.05, 0.71, 0.72, 0.70, 0.355, 0);
+  p("metal", 0.06, 0.06, 0.62, -0.66, 0.03, 0);     // feet
+  p("metal", 0.06, 0.06, 0.62, 0.66, 0.03, 0);
+  p("desk", 0.42, 0.60, 0.58, 0.44, 0.31, 0.02);    // pedestal
+  p("metal", 0.30, 0.02, 0.02, 0.44, 0.42, -0.29);  // drawer pulls
+  p("metal", 0.30, 0.02, 0.02, 0.44, 0.24, -0.29);
+  p("metal", 0.30, 0.02, 0.02, 0.44, 0.12, -0.29);
+
+  /* monitor — bezel, panel, stand, base */
+  p("bezel", 0.62, 0.39, 0.045, 0, 1.075, -0.22);
+  p("screen", 0.55, 0.32, 0.055, 0, 1.075, -0.225);
+  p("metal", 0.11, 0.24, 0.05, 0, 0.855, -0.22);
+  p("metal", 0.34, 0.025, 0.20, 0, 0.755, -0.17);
+
+  /* input devices */
+  p("bezel", 0.40, 0.022, 0.15, -0.10, 0.772, -0.02);
+  p("bezel", 0.10, 0.022, 0.14, 0.24, 0.772, -0.02);
+  p("white", 0.26, 0.016, 0.06, -0.10, 0.786, -0.02);   // keys
+  /* small stack of paper + mug for life */
+  p("white", 0.20, 0.03, 0.28, -0.52, 0.775, 0.14);
+  p("white", 0.11, 0.12, 0.11, 0.30, 0.815, 0.22);
+
+  /* chair sits behind the desk, in the same rotated frame */
+  const cc = Math.cos(a), ss = Math.sin(a);
+  taskChair(B, cx - 0.72 * ss, cz + 0.72 * cc, a + Math.PI);
 }
 
 function taskChair(B, cx, cz, a) {
   const p = place(B, cx, cz, a);
-  p("chair", 0.48, 0.07, 0.48, 0, 0.44, 0);
-  p("chair", 0.48, 0.50, 0.07, 0, 0.71, 0.23);
-  p("metal", 0.09, 0.38, 0.09, 0, 0.21, 0);
-  p("metal", 0.42, 0.05, 0.42, 0, 0.04, 0);
+  /* seat with a cushion, back, armrests, gas lift and 5-star base */
+  p("chair", 0.48, 0.09, 0.47, 0, 0.465, 0);
+  p("cushion", 0.44, 0.06, 0.43, 0, 0.535, 0);
+  p("chair", 0.46, 0.56, 0.08, 0, 0.80, 0.215);
+  p("cushion", 0.42, 0.48, 0.05, 0, 0.80, 0.165);
+  p("metal", 0.035, 0.055, 0.32, -0.252, 0.685, 0.03);  // slim arm pads
+  p("metal", 0.035, 0.055, 0.32, 0.252, 0.685, 0.03);
+  p("metal", 0.035, 0.14, 0.035, -0.252, 0.60, -0.11);  // arm posts
+  p("metal", 0.035, 0.14, 0.035, 0.252, 0.60, -0.11);
+  p("metal", 0.035, 0.14, 0.035, -0.252, 0.60, 0.17);
+  p("metal", 0.035, 0.14, 0.035, 0.252, 0.60, 0.17);
+  p("metal", 0.09, 0.36, 0.09, 0, 0.27, 0.02);        // gas lift
+  p("metal", 0.30, 0.05, 0.09, 0, 0.06, 0.02);        // star base
+  p("metal", 0.09, 0.05, 0.30, 0, 0.06, 0.02);
+  p("rubber", 0.09, 0.08, 0.09, 0, 0.04, 0.19);       // casters
+  p("rubber", 0.09, 0.08, 0.09, 0, 0.04, -0.15);
+  p("rubber", 0.09, 0.08, 0.09, 0.17, 0.04, 0.02);
+  p("rubber", 0.09, 0.08, 0.09, -0.17, 0.04, 0.02);
 }
 
 function sofa(B, cx, cz, a, len) {
   const p = place(B, cx, cz, a);
   const L = len || 1.9;
-  p("sofa", L, 0.34, 0.85, 0, 0.25, 0);           // seat
-  p("sofa", L, 0.52, 0.20, 0, 0.62, -0.33);        // back
-  p("sofa", 0.18, 0.52, 0.85, -L / 2 + 0.09, 0.50, 0);  // arm
-  p("sofa", 0.18, 0.52, 0.85, L / 2 - 0.09, 0.50, 0);   // arm
-  p("metal", L - 0.3, 0.07, 0.6, 0, 0.05, 0);      // plinth
+  p("sofa", L, 0.30, 0.88, 0, 0.22, 0);               // frame
+  p("cushion", L - 0.26, 0.16, 0.70, 0, 0.44, 0.04);  // seat cushion
+  p("cushion", L - 0.30, 0.10, 0.62, 0, 0.56, 0.02);  // back cushion
+  p("sofa", L, 0.52, 0.22, 0, 0.52, -0.32);           // back
+  p("sofa", 0.20, 0.44, 0.88, -L / 2 + 0.10, 0.42, 0);
+  p("sofa", 0.20, 0.44, 0.88, L / 2 - 0.10, 0.42, 0);
+  p("woodDark", 0.12, 0.16, 0.12, -L / 2 + 0.22, 0.08, -0.30);  // feet
+  p("woodDark", 0.12, 0.16, 0.12, L / 2 - 0.22, 0.08, -0.30);
+  p("woodDark", 0.12, 0.16, 0.12, -L / 2 + 0.22, 0.08, 0.30);
+  p("woodDark", 0.12, 0.16, 0.12, L / 2 - 0.22, 0.08, 0.30);
 }
 
 function plant(B, cx, cz) {
-  B.cyl("pot", 0.24, 0.30, 0.42, cx, 0.21, cz, 12);
-  B.sph("plant", 0.44, cx, 0.86, cz);
-  B.sph("plant", 0.30, cx + 0.22, 1.16, cz - 0.14);
-  B.sph("plant", 0.26, cx - 0.20, 1.10, cz + 0.18);
+  B.cyl("pot", 0.26, 0.20, 0.40, cx, 0.20, cz, 16);
+  B.cyl("pot", 0.29, 0.29, 0.07, cx, 0.42, cz, 16);   // rim
+  B.cyl("soil", 0.245, 0.245, 0.05, cx, 0.435, cz, 16);
+  B.cyl("woodDark", 0.05, 0.07, 0.34, cx, 0.61, cz, 10);  // trunk
+  B.sph("plant", 0.46, cx, 1.02, cz);
+  B.sph("plant2", 0.32, cx + 0.26, 1.30, cz - 0.16);
+  B.sph("plant", 0.28, cx - 0.24, 1.24, cz + 0.20);
+  B.sph("plant2", 0.24, cx + 0.06, 1.50, cz + 0.10);
+  B.sph("plant", 0.20, cx - 0.14, 1.52, cz - 0.14);
 }
 
 function serverRack(B, cx, cz, a) {
   const p = place(B, cx, cz, a);
   p("rack", 0.92, 2.05, 1.25, 0, 1.025, 0);
-  p("rackfac", 0.80, 1.86, 0.06, 0, 1.03, -0.64);
-  p("led", 0.55, 0.05, 0.03, 0, 1.84, -0.68);
-  p("led", 0.30, 0.05, 0.03, -0.16, 1.70, -0.68);
+  p("rackfac", 0.82, 1.92, 0.07, 0, 1.025, -0.635);   // bezel
+  p("rackfac", 0.72, 1.78, 0.03, 0, 1.025, -0.678);   // inner face
+  /* rails + server blades */
+  p("metal", 0.05, 1.78, 0.03, -0.355, 1.025, -0.70);
+  p("metal", 0.05, 1.78, 0.03, 0.355, 1.025, -0.70);
+  for (let i = 0; i < 8; i++) {
+    p("rackfac", 0.68, 0.11, 0.02, 0, 0.30 + i * 0.20, -0.702);
+    p("led", 0.05, 0.03, 0.02, -0.29, 0.30 + i * 0.20, -0.716);
+  }
+  p("led", 0.52, 0.05, 0.03, 0, 1.92, -0.716);
+  p("led", 0.28, 0.05, 0.03, -0.18, 1.80, -0.716);
+  p("rubber", 0.10, 0.08, 0.10, -0.36, 0.04, -0.50);  // casters
+  p("rubber", 0.10, 0.08, 0.10, 0.36, 0.04, -0.50);
 }
 
 function netRack(B, cx, cz, a) {
   const p = place(B, cx, cz, a);
   p("rack", 0.70, 2.00, 0.85, 0, 1.00, 0);
-  p("rackfac", 0.60, 1.80, 0.05, 0, 1.02, -0.44);
-  p("led", 0.42, 0.05, 0.03, 0, 1.78, -0.47);
+  p("rackfac", 0.62, 1.88, 0.06, 0, 1.01, -0.435);
+  p("metal", 0.04, 1.72, 0.03, -0.275, 1.01, -0.462);
+  p("metal", 0.04, 1.72, 0.03, 0.275, 1.01, -0.462);
+  for (let i = 0; i < 7; i++) {
+    p("rackfac", 0.56, 0.10, 0.02, 0, 0.32 + i * 0.21, -0.468);
+    p("led", 0.045, 0.028, 0.02, -0.23, 0.32 + i * 0.21, -0.482);
+  }
+  p("led", 0.42, 0.05, 0.03, 0, 1.86, -0.482);
+  p("rubber", 0.09, 0.08, 0.09, -0.28, 0.04, -0.34);
+  p("rubber", 0.09, 0.08, 0.09, 0.28, 0.04, -0.34);
 }
 
 function roundTable(B, cx, cz, r, chairs, faceOut) {
-  B.cyl("wood", r, r, 0.07, cx, 0.73, cz, 20);
-  B.cyl("metal", 0.09, 0.16, 0.70, cx, 0.36, cz, 12);
-  B.cyl("metal", 0.34, 0.34, 0.05, cx, 0.03, cz, 16);
+  B.cyl("wood", r, r, 0.06, cx, 0.745, cz, 24);
+  B.cyl("woodDark", r - 0.04, r - 0.04, 0.07, cx, 0.695, cz, 24);  // apron
+  B.cyl("metal", 0.10, 0.16, 0.62, cx, 0.385, cz, 14);
+  B.cyl("metal", 0.36, 0.36, 0.05, cx, 0.045, cz, 18);
   const n = chairs || 4;
   for (let i = 0; i < n; i++) {
     const ang = (i / n) * Math.PI * 2;
-    const d = r + 0.55;
+    const d = r + 0.58;
     const x = cx + Math.cos(ang) * d;
     const z = cz + Math.sin(ang) * d;
     taskChair(B, x, z, faceOut === false ? ang + Math.PI : -ang + Math.PI / 2);
@@ -222,10 +289,20 @@ function whiteboard(B, rect, side, width, keep) {
     : { x: rect.x2 - 0.2, z: cz };
   if (!free(probe.x, probe.z, side === "n" || side === "s" ? half : 0.15,
             side === "n" || side === "s" ? 0.15 : half, keep)) return;
-  if (side === "n") B.box("white", w, 1.15, 0.08, cx, 1.55, rect.z1 + 0.10, 0);
-  else if (side === "s") B.box("white", w, 1.15, 0.08, cx, 1.55, rect.z2 - 0.10, 0);
-  else if (side === "w") B.box("white", 0.08, 1.15, w, rect.x1 + 0.10, 1.55, cz, 0);
-  else B.box("white", 0.08, 1.15, w, rect.x2 - 0.10, 1.55, cz, 0);
+
+  /* frame, board, pen tray */
+  const fx = side === "n" || side === "s" ? w + 0.09 : 0.09;
+  const fz = side === "n" || side === "s" ? 0.09 : w + 0.09;
+  const bx = side === "n" || side === "s" ? w : 0.06;
+  const bz = side === "n" || side === "s" ? 0.06 : w;
+  const off = 0.12;
+  const ox = side === "w" ? rect.x1 + off : side === "e" ? rect.x2 - off : cx;
+  const oz = side === "n" ? rect.z1 + off : side === "s" ? rect.z2 - off : cz;
+  B.box("metal", fx, 1.22, fz, ox, 1.56, oz, 0);
+  B.box("white", bx, 1.10, bz, ox, 1.56, oz, 0);
+  B.box("metal", side === "n" || side === "s" ? w * 0.5 : 0.10,
+        0.05, side === "n" || side === "s" ? 0.10 : w * 0.5,
+        ox, 0.98, side === "n" ? oz + 0.10 : side === "s" ? oz - 0.10 : oz, 0);
 }
 
 /* ---------- layout algorithms ---------- */

@@ -409,6 +409,71 @@ button { font-family: inherit; }
 /* in walk mode the orbit-only buttons have no use */
 body.walking .zoom-only { display: none; }
 
+/* ---------- Stair prompt ---------- */
+
+.stair-prompt {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) scale(0.96);
+  z-index: 20;
+  min-width: 300px;
+  background: rgba(28, 36, 48, 0.96);
+  color: #e7ecf3;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 10px;
+  padding: 18px 20px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.stair-prompt.show {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.stair-title {
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #8fa6c4;
+  font-weight: 700;
+}
+
+.stair-question {
+  font-size: 19px;
+  font-weight: 700;
+  margin: 6px 0 14px;
+}
+
+.stair-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.stair-btn {
+  appearance: none;
+  cursor: pointer;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  color: #e7ecf3;
+  padding: 9px 15px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.stair-btn:hover { background: rgba(255, 255, 255, 0.16); }
+.stair-btn:disabled { opacity: 0.45; cursor: default; }
+
+.stair-btn.yes {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.stair-btn.yes:hover { background: #1a58b4; }
+.stair-btn.alt { border-style: dashed; }
+
 /* ---------- WebGL fallback ---------- */
 
 .stage-fallback {
