@@ -66,6 +66,8 @@ let activeId = null;
 let currentFloor = FLOORS[0];
 let webglOk = true;
 let ceilingMesh = null;     // shown only while walking inside
+let skyTexture = null;      // sunset skybox, walk mode only
+let outdoorGroup = null;    // ground + skyline outside, walk mode only
 let walkLight = null;
 let walk = null;            // first-person controller
 let mode = "orbit";         // "orbit" | "walk"
@@ -138,6 +140,169 @@ function makeCeilingTexture() {
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(20, 10);
   return t;
+}
+
+/** A cheerful wall mural — bold flat geometric art (chevrons, discs, arcs)
+ *  on a light ground. Clean and intentional, like real office wall graphics. */
+function makeMuralTexture(seed) {
+  const W = 512, H = 256;
+  const c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  const g = c.getContext("2d");
+  const palettes = [
+    ["#2f7fe0", "#f2b134", "#e0562f", "#2f9e63", "#7c5cd6"],
+    ["#e0562f", "#2f9e63", "#2f7fe0", "#f2b134", "#d64d7c"],
+    ["#7c5cd6", "#2f9e63", "#f2b134", "#2f7fe0", "#e0562f"],
+  ];
+  const pal = palettes[seed % palettes.length];
+  const rnd = (n) => {
+    const x = Math.sin(seed * 97.13 + n * 41.7) * 43758.5453;
+    return x - Math.floor(x);
+  };
+  /* warm light ground */
+  g.fillStyle = "#f4f1ea";
+  g.fillRect(0, 0, W, H);
+
+  /* big bold discs */
+  for (let i = 0; i < 4; i++) {
+    g.fillStyle = pal[i % pal.length];
+    g.beginPath();
+    g.arc(rnd(i) * W, rnd(i + 9) * H, 42 + rnd(i + 3) * 66, 0, 6.284);
+    g.fill();
+  }
+  /* chevron / diagonal bands */
+  g.lineWidth = 26;
+  for (let i = 0; i < 4; i++) {
+    g.strokeStyle = pal[(i + 2) % pal.length];
+    const y0 = rnd(i + 21) * H;
+    g.beginPath();
+    g.moveTo(-20, y0);
+    g.lineTo(W + 20, y0 - 60 - rnd(i + 5) * 90);
+    g.stroke();
+  }
+  /* a couple of triangles */
+  for (let i = 0; i < 3; i++) {
+    g.fillStyle = pal[(i + 4) % pal.length];
+    const x = rnd(i + 31) * W, y = rnd(i + 41) * H, r = 34 + rnd(i + 51) * 40;
+    g.beginPath();
+    g.moveTo(x, y - r); g.lineTo(x + r, y + r); g.lineTo(x - r, y + r);
+    g.closePath(); g.fill();
+  }
+  /* thin outline accents for a hand-made feel */
+  g.lineWidth = 5;
+  g.strokeStyle = "#2b3646";
+  for (let i = 0; i < 3; i++) {
+    g.beginPath();
+    g.arc(rnd(i + 61) * W, rnd(i + 71) * H, 28 + rnd(i + 81) * 30, 0, 6.284);
+    g.stroke();
+  }
+  return new THREE.CanvasTexture(c);
+}
+
+/** A real sunset skybox (equirectangular): zenith indigo, horizon gold,
+ *  warm ground below, a low sun and a few cloud streaks. Because it is
+ *  mapped to the world, the sunset reads correctly whichever way you face. */
+function makeSkyTexture() {
+  const W = 1024, H = 512;
+  const c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  const g = c.getContext("2d");
+
+  /* vertical gradient: top = up (zenith), middle = horizon, bottom = down */
+  const grad = g.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0.00, "#141d4a");   // zenith, deep indigo
+  grad.addColorStop(0.22, "#2f3f86");
+  grad.addColorStop(0.38, "#6b5aa0");
+  grad.addColorStop(0.47, "#b65f8c");   // pink band above the horizon
+  grad.addColorStop(0.52, "#ef8a4e");   // horizon glow
+  grad.addColorStop(0.58, "#f6b45c");
+  grad.addColorStop(0.66, "#e79a63");
+  grad.addColorStop(0.80, "#7c5a54");   // warm ground haze
+  grad.addColorStop(1.00, "#2c2230");   // nadir
+  g.fillStyle = grad;
+  g.fillRect(0, 0, W, H);
+
+  /* a bright sun sitting on the horizon */
+  const sunX = W * 0.5, sunY = H * 0.53;
+  const rg = g.createRadialGradient(sunX, sunY, 8, sunX, sunY, 260);
+  rg.addColorStop(0, "rgba(255,244,206,1)");
+  rg.addColorStop(0.12, "rgba(255,220,150,0.85)");
+  rg.addColorStop(0.4, "rgba(255,170,110,0.35)");
+  rg.addColorStop(1, "rgba(255,150,110,0)");
+  g.fillStyle = rg;
+  g.fillRect(sunX - 300, sunY - 300, 600, 600);
+  /* sun disc */
+  g.fillStyle = "rgba(255,248,224,0.95)";
+  g.beginPath(); g.arc(sunX, sunY, 34, 0, 6.284); g.fill();
+
+  /* soft cloud streaks near the horizon */
+  for (let i = 0; i < 14; i++) {
+    const y = H * (0.30 + Math.random() * 0.22);
+    const w = 120 + Math.random() * 320;
+    const h = 6 + Math.random() * 16;
+    const x = Math.random() * W;
+    const tint = ["#f7c98f", "#e79ab0", "#c98fd6", "#ffd9a8"][i % 4];
+    g.globalAlpha = 0.32 + Math.random() * 0.22;
+    g.fillStyle = tint;
+    g.beginPath();
+    g.ellipse(x, y, w, h, 0, 0, 6.284);
+    g.fill();
+  }
+  g.globalAlpha = 1;
+
+  const t = new THREE.CanvasTexture(c);
+  t.mapping = THREE.EquirectangularReflectionMapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** ground and distant skyline seen through the glazing — walk mode only */
+function makeOutdoor() {
+  const grp = new THREE.Group();
+
+  /* warm ground fading out to the horizon */
+  const groundTex = (function () {
+    const c = document.createElement("canvas");
+    c.width = c.height = 256;
+    const g = c.getContext("2d");
+    g.fillStyle = "#6e6350";
+    g.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 400; i++) {
+      g.fillStyle = "rgba(" + (120 + Math.random() * 60 | 0) + "," +
+        (105 + Math.random() * 55 | 0) + "," + (78 + Math.random() * 45 | 0) + ",0.5)";
+      g.beginPath();
+      g.arc(Math.random() * 256, Math.random() * 256, 6 + Math.random() * 22, 0, 6.284);
+      g.fill();
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(40, 40);
+    return t;
+  })();
+
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(620, 620),
+    new THREE.MeshStandardMaterial({ color: 0x7a6c56, map: groundTex, roughness: 1.0, metalness: 0 })
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -0.12;
+  ground.receiveShadow = true;
+  grp.add(ground);
+
+  /* a low distant skyline so the horizon is not empty */
+  const silhMat = new THREE.MeshBasicMaterial({ color: 0x2a2440 });
+  for (let i = 0; i < 26; i++) {
+    const ang = (i / 26) * Math.PI * 2;
+    const r = 150 + (i % 3) * 22;
+    const w = 14 + (i % 5) * 9;
+    const h = 16 + ((i * 7) % 40);
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), silhMat);
+    b.position.set(Math.cos(ang) * r, h / 2 - 0.1, Math.sin(ang) * r);
+    grp.add(b);
+  }
+
+  grp.visible = false;
+  return grp;
 }
 
 function initGL() {
@@ -278,6 +443,12 @@ function initGL() {
   ceilingMesh.visible = false;
   scene.add(ceilingMesh);
 
+  /* a warm sunset sky, visible through the glazing outside */
+  skyTexture = makeSkyTexture();
+  scene.background = null;
+  outdoorGroup = makeOutdoor();
+  scene.add(outdoorGroup);
+
   /* soft light that travels with the walker, so interiors read well
      even with the ceiling closed overhead */
   walkLight = new THREE.PointLight(0xfff2e2, 0, 46, 1.15);
@@ -369,6 +540,97 @@ function buildWalls(group, rect, doors, mat) {
   return colliders;
 }
 
+/* A coloured band running along the wall, and a couple of mural panels.
+   Purely visual — walls do not collide, so nothing here blocks walking. */
+
+const ACCENT_MATS = {};
+function accentMat(hex) {
+  if (!ACCENT_MATS[hex]) {
+    ACCENT_MATS[hex] = new THREE.MeshBasicMaterial({
+      color: hex, transparent: true, opacity: 0.62,
+    });
+  }
+  return ACCENT_MATS[hex];
+}
+
+function buildWallAccents(group, rect, doors, color) {
+  const x1 = rect.x1, z1 = rect.z1, x2 = rect.x2, z2 = rect.z2;
+  const T = WALL_T;
+  const y = PLATE_H + WALL_H * 0.72;
+  const th = WALL_H * 0.13;
+  const mat = accentMat(color);
+
+  function doorList(side) {
+    return (doors && doors[side] || []).map(function (t) { return [t[0], t[1]]; });
+  }
+  function add(x, y0, z, w, d) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, th, d), mat);
+    m.position.set(x, y, z);
+    group.add(m);
+  }
+  [["n", z1 + T / 2], ["s", z2 - T / 2]].forEach(function (pair) {
+    wallSegments(x1, x2, doorList(pair[0])).forEach(function (sg) {
+      add((sg[0] + sg[1]) / 2, y, pair[1], sg[1] - sg[0], T + 0.035);
+    });
+  });
+  [["w", x1 + T / 2], ["e", x2 - T / 2]].forEach(function (pair) {
+    wallSegments(z1, z2, doorList(pair[0])).forEach(function (sg) {
+      add(pair[1], y, (sg[0] + sg[1]) / 2, T + 0.035, sg[1] - sg[0]);
+    });
+  });
+}
+
+const MURAL_TEX = {};
+function muralTex(seed) {
+  if (!MURAL_TEX[seed]) MURAL_TEX[seed] = makeMuralTexture(seed);
+  return MURAL_TEX[seed];
+}
+
+/** one or two art panels mounted on the longest clear wall */
+function mountMurals(group, rect, doors, seed) {
+  const w = rect.x2 - rect.x1, d = rect.z2 - rect.z1;
+  const alongX = w >= d;
+  const span = alongX ? w : d;
+  const wall = alongX ? "n" : "w";
+  const count = span > 16 ? 2 : 1;
+  const panel = Math.min(6.2, span * 0.24);
+  const gap = span / (count + 1);
+
+  for (let i = 0; i < count; i++) {
+    const t = gap * (i + 1);
+    const px = alongX ? rect.x1 + t : rect.x1 + 0.14;
+    const pz = alongX ? rect.z1 + 0.14 : rect.z1 + t;
+
+    /* skip if it would sit on top of a doorway */
+    const sideDoors = (doors && doors[wall]) || [];
+    let blocked = false;
+    sideDoors.forEach(function (dd) {
+      const c = alongX ? wx(dd[1]) : wz(dd[1]);
+      const half = (dd[2] || 3.2) / 2 + panel / 2 + 0.4;
+      if (Math.abs((alongX ? px : pz) - c) < half) blocked = true;
+    });
+    if (blocked) continue;
+
+    const geo = new THREE.BoxGeometry(
+      alongX ? panel : 0.08, 1.35, alongX ? 0.08 : panel
+    );
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      map: muralTex(seed + i),
+    }));
+    m.position.set(px, 1.72, pz);
+    group.add(m);
+
+    /* slim frame */
+    const f = new THREE.Mesh(
+      new THREE.BoxGeometry(alongX ? panel + 0.12 : 0.05, 1.47, alongX ? 0.05 : panel + 0.12),
+      new THREE.MeshBasicMaterial({ color: 0x2b3646 })
+    );
+    f.position.set(alongX ? px : px + (wall === "w" ? -0.035 : 0.035), 1.72,
+                   alongX ? pz - 0.035 : pz);
+    group.add(f);
+  }
+}
+
 /* Shared wall material — created once, never disposed. */
 let WALL_MAT = null;
 function wallMat() {
@@ -440,8 +702,14 @@ function makeRoom(room) {
   group.add(volume);
 
   /* perimeter walls with doorways cut out */
-  const wallCols = buildWalls(group, { x1: x1, z1: z1, x2: x2, z2: z2 },
-    parseDoors(room.doors, { x1: x1, z1: z1, x2: x2, z2: z2 }), wallMat());
+  const worldRect = { x1: x1, z1: z1, x2: x2, z2: z2 };
+  const parsedDoors = parseDoors(room.doors, worldRect);
+  const wallCols = buildWalls(group, worldRect, parsedDoors, wallMat());
+
+  /* cheer the place up: a coloured band along the walls plus art */
+  const accentHex = TYPE_META[room.type].color;
+  buildWallAccents(group, worldRect, parsedDoors, accentHex);
+  mountMurals(group, worldRect, parsedDoors, Math.abs(room.id.length * 7 + room.x[0]) % 3);
 
   /* HTML label — omitted for secondary compartments that share a name */
   const label = document.createElement("div");
@@ -703,7 +971,9 @@ function changeStorey(delta) {
   );
 
   promptCore = null;
-  storeyLock = 1.1;            // a moment to settle before the prompt returns
+  /* stay quiet where we land so the dialog is not thrown straight back up */
+  promptKey = used ? used + (delta > 0 ? ":up" : ":down") : null;
+  storeyLock = 1.1;
   return true;
 }
 
@@ -725,6 +995,12 @@ function checkStairTriggers() {
     if (Math.hypot(x - t.down.x, z - t.down.z) < R) { hit = t; dir = -1; break; }
   }
 
+  /* only reopen when the walker enters a *different* zone — otherwise
+     No would just get re-asked on the very next frame */
+  const key = hit ? (hit.coreKey || hit.id) + (dir > 0 ? ":up" : ":down") : null;
+  if (key === promptKey) return;
+  promptKey = key;
+
   if (!hit) { hideStairPrompt(); return; }
   showStairPrompt(hit, dir);
 }
@@ -734,6 +1010,7 @@ function checkStairTriggers() {
 const stairPromptEl = document.getElementById("stairPrompt");
 const stairQuestionEl = document.getElementById("stairQuestion");
 let promptCore = null;
+let promptKey = null;
 
 function floorLabel(delta) {
   const i = FLOORS.findIndex(function (f) { return f.id === currentFloor.id; });
@@ -1013,6 +1290,8 @@ function setMode(next) {
     controls.autoRotate = false;
     autoBtn.classList.remove("on");
     if (ceilingMesh) ceilingMesh.visible = true;
+    if (skyTexture) scene.background = skyTexture;
+    if (outdoorGroup) outdoorGroup.visible = true;
     if (walkLight) walkLight.intensity = 2.1;
 
     /* the translucent room volumes are an orbit-view aid — from inside
@@ -1026,6 +1305,8 @@ function setMode(next) {
     storeyLock = 1.0;
   } else {
     if (ceilingMesh) ceilingMesh.visible = false;
+    scene.background = null;
+    if (outdoorGroup) outdoorGroup.visible = false;
     if (walkLight) walkLight.intensity = 0;
     walk.setEnabled(false);
     labelsEl.style.display = "";
