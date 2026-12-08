@@ -5,7 +5,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "../vendor/OrbitControls.js";
 import { FLOORS, TYPE_META } from "./data.js";
-import { createBuilder, furnishRoom, buildStair } from "./furniture.js";
+import { createBuilder, furnishRoom, buildStair, stairLayout } from "./furniture.js";
 import { WalkController } from "./walk.js";
 
 /* ---------- dom ---------- */
@@ -247,12 +247,20 @@ function wallMat() {
   return WALL_MAT;
 }
 
-/* Doors from the data: [["n",0.5,2.6], ...] -> { n:[[frac,w]] } */
-function parseDoors(list) {
+/* Doors from the data: [["n", atPlanPx, width], ...]
+ * `atPlanPx` is an absolute plan coordinate along the wall — x for n/s,
+ * y for e/w — so both rooms sharing a wall open at the same place. */
+function parseDoors(list, rect) {
   if (!list) return null;
   const out = {};
   list.forEach(function (d) {
-    (out[d[0]] = out[d[0]] || []).push([d[1], d[2] || 1.5]);
+    const side = d[0], atPx = d[1], w = d[2] || 1.5;
+    const isX = (side === "n" || side === "s");
+    const c = isX ? wx(atPx) : wz(atPx);
+    const a = isX ? rect.x1 : rect.z1;
+    const b = isX ? rect.x2 : rect.z2;
+    const frac = (b === a) ? 0.5 : (c - a) / (b - a);
+    (out[side] = out[side] || []).push([frac, w]);
   });
   return out;
 }
@@ -296,7 +304,8 @@ function makeRoom(room) {
   group.add(volume);
 
   /* perimeter walls with doorways cut out */
-  const wallCols = buildWalls(group, { x1: x1, z1: z1, x2: x2, z2: z2 }, parseDoors(room.doors), wallMat());
+  const wallCols = buildWalls(group, { x1: x1, z1: z1, x2: x2, z2: z2 },
+    parseDoors(room.doors, { x1: x1, z1: z1, x2: x2, z2: z2 }), wallMat());
 
   /* HTML label — omitted for secondary compartments that share a name */
   const label = document.createElement("div");
@@ -348,6 +357,20 @@ function buildFloor(floor) {
   const colliders = [];
   const roomRects = [];
 
+  /* furniture must never sit in a doorway — turn each opening into a
+     small keep-out box before laying the room out */
+  function doorZones(room, rect) {
+    return (room.doors || []).map(function (d) {
+      const side = d[0], at = d[1];
+      const half = (d[2] || 1.5) / 2 + 0.6;
+      const deep = 1.3;
+      if (side === "n") return { x1: wx(at) - half, z1: rect.z1 - deep, x2: wx(at) + half, z2: rect.z1 + deep };
+      if (side === "s") return { x1: wx(at) - half, z1: rect.z2 - deep, x2: wx(at) + half, z2: rect.z2 + deep };
+      if (side === "w") return { x1: rect.x1 - deep, z1: wz(at) - half, x2: rect.x1 + deep, z2: wz(at) + half };
+      return { x1: rect.x2 - deep, z1: wz(at) - half, x2: rect.x2 + deep, z2: wz(at) + half };
+    });
+  }
+
   floor.rooms.forEach(function (room) {
     const obj = makeRoom(room);
     floorGroup.add(obj.group);
@@ -356,36 +379,38 @@ function buildFloor(floor) {
     colliders.push.apply(colliders, obj.wallColliders);
     roomRects.push({ id: room.id, rect: obj.rect });
 
-    /* furniture inside the room, avoiding the stair cores */
+    /* furniture inside the room, avoiding the stair cores and doors */
     const rect = {
       x1: wx(room.x[0]), z1: wz(room.x[1]),
       x2: wx(room.x[2]), z2: wz(room.x[3]),
     };
     const fb = createBuilder();
-    furnishRoom(fb, room, rect, keep);
+    furnishRoom(fb, room, rect, keep.concat(doorZones(room, rect)));
     floorGroup.add(fb.build());
     colliders.push.apply(colliders, fb.colliders());
   });
 
   /* stair cores: their own enclosure walls with a doorway, plus flight */
+  const stairTriggers = [];
+  const stairSurfaces = [];
   (floor.cores || []).forEach(function (c) {
     const rect = {
       x1: wx(c.x[0]), z1: wz(c.x[1]),
       x2: wx(c.x[2]), z2: wz(c.x[3]),
     };
     const coreGroup = new THREE.Group();
+    colliders.push.apply(colliders, buildWalls(coreGroup, rect, parseDoors(c.doors, rect), wallMat()));
 
-    /* doorway side depends on which room the core sits in */
-    const doors = c.id === "stair-b"
-      ? { w: [[0.5, 1.6]] }
-      : { s: [[0.5, 1.6]] };
-    colliders.push.apply(colliders, buildWalls(coreGroup, rect, doors, wallMat()));
-
-    const sb = createBuilder();
+    /* the flight is walked *on*, not into — so it registers no colliders */
+    const sb = createBuilder({ collide: false });
     buildStair(sb, rect);
     coreGroup.add(sb.build());
     floorGroup.add(coreGroup);
-    colliders.push.apply(colliders, sb.colliders());
+
+    /* the two points of the flight where a walker changes storey */
+    const L = stairLayout(rect);
+    stairTriggers.push({ id: c.id, up: L.top, down: L.bottom, mid: L.mid });
+    stairSurfaces.push(L);
   });
 
   scene.add(floorGroup);
@@ -393,6 +418,8 @@ function buildFloor(floor) {
   if (walk) {
     walk.setColliders(colliders);
     walk.roomRects = roomRects;
+    walk.stairTriggers = stairTriggers;
+    walk.stairSurfaces = stairSurfaces;
     /* translucent volumes are an orbit-view aid only */
     if (mode === "walk") {
       Object.keys(roomObjs).forEach(function (k) { roomObjs[k].volume.visible = false; });
@@ -495,6 +522,8 @@ function updateLabels() {
 
 let lastT = performance.now();
 let walkRoomId = null;
+let stairZone = null;          // which stair zone the walker is standing in
+let storeyLock = 0;            // blocks instant bounce after a transition
 
 /* which room is the walker standing in? */
 function updateWalkRoom() {
@@ -511,6 +540,56 @@ function updateWalkRoom() {
   }
 }
 
+/** move one storey up (+1) or down (-1) using the stairs */
+function changeStorey(delta) {
+  const i = FLOORS.findIndex(function (f) { return f.id === currentFloor.id; });
+  const n = i + delta;
+  if (n < 0 || n >= FLOORS.length) return false;
+
+  /* remember which stair core we used, so we land on the same one */
+  const used = stairZone ? stairZone.id : null;
+  selectFloor(FLOORS[n].id);
+
+  const trig = (walk.stairTriggers || []).find(function (t) { return t.id === used; });
+  const target = trig ? trig.mid : null;
+  walk.spawn(
+    target ? target.x : camera.position.x,
+    target ? target.z : camera.position.z,
+    walk.yaw, walk.pitch
+  );
+
+  stairZone = null;
+  storeyLock = 1.1;            // a moment to settle before triggers fire again
+  return true;
+}
+
+/* walking onto the head of a flight goes up, onto its foot goes down */
+function checkStairTriggers() {
+  if (!walk || !walk.stairTriggers || !walk.stairTriggers.length) return;
+  if (storeyLock > 0) return;
+
+  const x = camera.position.x, z = camera.position.z;
+  const R = 1.35;
+  let hit = null, dir = 0;
+
+  for (let i = 0; i < walk.stairTriggers.length; i++) {
+    const t = walk.stairTriggers[i];
+    if (Math.hypot(x - t.up.x, z - t.up.z) < R) { hit = t; dir = 1; break; }
+    if (Math.hypot(x - t.down.x, z - t.down.z) < R) { hit = t; dir = -1; break; }
+  }
+
+  /* only fires on entering a zone, never while standing still in it */
+  const key = hit ? hit.id + (dir > 0 ? ":up" : ":down") : null;
+  if (key === stairKey) return;
+  stairKey = key;
+
+  if (hit && dir !== 0) {
+    stairZone = hit;
+    changeStorey(dir);
+  }
+}
+let stairKey = null;
+
 function animate() {
   requestAnimationFrame(animate);
   if (!webglOk) return;
@@ -522,7 +601,9 @@ function animate() {
   if (mode === "walk") {
     walk.update(dt);
     if (walkLight) walkLight.position.set(camera.position.x, TOP - 0.35, camera.position.z);
+    if (storeyLock > 0) storeyLock -= dt;
     updateWalkRoom();
+    checkStairTriggers();
 
     /* sprint opens the field of view, like a game */
     const wantFov = 70 + walk.fovBoost * 7;
@@ -611,6 +692,7 @@ function selectFloor(id) {
   /* still walking: drop the walker into the new storey */
   if (mode === "walk") {
     walkRoomId = null;
+    stairKey = null;
     const p = pickSpawn();
     walk.spawn(p.x, p.z, walk.yaw, walk.pitch);
   }
@@ -737,6 +819,9 @@ function setMode(next) {
     walk.spawn(p.x, p.z, 0, -0.16);
     walk.setEnabled(true);
     labelsEl.style.display = "none";
+    stairKey = null;
+    stairZone = null;
+    storeyLock = 1.0;
   } else {
     if (ceilingMesh) ceilingMesh.visible = false;
     if (walkLight) walkLight.intensity = 0;
@@ -809,6 +894,17 @@ function init() {
       radius: 0.33,
       speed: 3.3,
       bounds: { minX: -35, maxX: 35, minZ: -17.5, maxZ: 17.5 },
+      /* the stair flights ramp upward, so the eye level follows them */
+      groundY: function (x, z) {
+        const list = walk.stairSurfaces;
+        if (!list) return PLATE_H;
+        let y = PLATE_H;
+        for (let i = 0; i < list.length; i++) {
+          const h = list[i].heightAt(x, z);
+          if (h > y) y = h;
+        }
+        return y;
+      },
       onLockChange: function (locked) {
         stage.classList.toggle("locked", locked);
       },

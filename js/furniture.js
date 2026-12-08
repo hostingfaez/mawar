@@ -45,9 +45,11 @@ function getMat(key) {
 
 /* ---------- builder ---------- */
 
-export function createBuilder() {
+export function createBuilder(opts) {
+  opts = opts || {};
   const bins = new Map();
   const colliders = [];
+  const collide = opts.collide !== false;   // stairs are walked *on*, not into
 
   function bin(k) {
     if (!bins.has(k)) bins.set(k, []);
@@ -64,7 +66,7 @@ export function createBuilder() {
 
       /* walkable solid: record an AABB for anything a person cannot
          step over (tall enough) and cannot squeeze through (wide) */
-      if (h >= 0.5 && (w >= 0.35 || d >= 0.35)) {
+      if (collide && h >= 0.5 && (w >= 0.35 || d >= 0.35)) {
         let aw = w, ad = d;
         if (ry) {
           const c = Math.abs(Math.cos(ry)), s = Math.abs(Math.sin(ry));
@@ -83,7 +85,7 @@ export function createBuilder() {
       const g = new THREE.CylinderGeometry(rt, rb, h, seg || 14);
       g.translate(x, y, z);
       bin(k).push(g);
-      if (h >= 0.5 && Math.max(rt, rb) >= 0.3) {
+      if (collide && h >= 0.5 && Math.max(rt, rb) >= 0.3) {
         const r = Math.max(rt, rb);
         colliders.push({ x1: x - r, z1: z - r, x2: x + r, z2: z + r });
       }
@@ -208,10 +210,18 @@ function roundTable(B, cx, cz, r, chairs, faceOut) {
   }
 }
 
-function whiteboard(B, rect, side, width) {
+function whiteboard(B, rect, side, width, keep) {
   const cx = (rect.x1 + rect.x2) / 2;
   const cz = (rect.z1 + rect.z2) / 2;
   const w = Math.min(width || 3.4, (rect.x2 - rect.x1) * 0.6);
+  /* never board over a doorway */
+  const half = w / 2 + 0.15;
+  const probe = side === "n" ? { x: cx, z: rect.z1 + 0.2 }
+    : side === "s" ? { x: cx, z: rect.z2 - 0.2 }
+    : side === "w" ? { x: rect.x1 + 0.2, z: cz }
+    : { x: rect.x2 - 0.2, z: cz };
+  if (!free(probe.x, probe.z, side === "n" || side === "s" ? half : 0.15,
+            side === "n" || side === "s" ? 0.15 : half, keep)) return;
   if (side === "n") B.box("white", w, 1.15, 0.08, cx, 1.55, rect.z1 + 0.10, 0);
   else if (side === "s") B.box("white", w, 1.15, 0.08, cx, 1.55, rect.z2 - 0.10, 0);
   else if (side === "w") B.box("white", 0.08, 1.15, w, rect.x1 + 0.10, 1.55, cz, 0);
@@ -454,7 +464,7 @@ export function furnishRoom(B, room, rect, keep) {
 
   switch (f.kind) {
     case "lab":
-      whiteboard(B, rect, "n", 4.2);
+      whiteboard(B, rect, "n", 4.2, keep);
       fillWorkstations(B, rect, f.count || room.pcs || 20, { face: 0, pad: 1.5, keep: keep });
       break;
 
@@ -568,18 +578,15 @@ export function furnishRoom(B, room, rect, keep) {
 /* ---------- stairs ---------- */
 
 /**
- * U-shaped stair flight. The geometry is centred inside `rect` and
- * kept at realistic dimensions (1.5 m flights) so it never reaches the
- * enclosing walls — the enclosure itself is built by app.js, which
- * also cuts the doorway.
+ * Geometry of the U-shaped flight inside a core rect. Shared by the
+ * builder (which draws it) and the walkthrough (which needs to know
+ * where the top and bottom of the flight are).
  */
-export function buildStair(B, rect) {
+export function stairLayout(rect) {
   const cw = rect.x2 - rect.x1;
   const cd = rect.z2 - rect.z1;
-  if (cw < 2 || cd < 2) return;
-
-  const pad = 0.34;                       // clearance to the walls
-  const gap = 0.55;                       // open well between flights
+  const pad = 0.34;
+  const gap = 0.55;
   const maxW = cw - pad * 2;
   const flightW = Math.max(0.9, Math.min(1.5, (maxW - gap) / 2));
   const totalW = flightW * 2 + gap;
@@ -593,18 +600,74 @@ export function buildStair(B, rect) {
   const landD = Math.min(1.1, cd - pad * 2 - runDepth);
   const totalD = runDepth * 2 + landD;
 
-  const zTop = cz - totalD / 2;            // start of flight 1
+  const zTop = cz - totalD / 2;
   const zLand0 = zTop + runDepth;
   const zLand1 = zLand0 + landD;
 
   const cxL = cx - totalW / 2 + flightW / 2;   // west flight
   const cxR = cx + totalW / 2 - flightW / 2;   // east flight
 
+  return {
+    cw: cw, cd: cd, cx: cx, cz: cz,
+    steps: steps, rise: rise, run: run,
+    runDepth: runDepth, landD: landD, totalD: totalD, totalW: totalW,
+    flightW: flightW, landH: rise * steps,
+    zTop: zTop, zLand0: zLand0, zLand1: zLand1,
+    cxL: cxL, cxR: cxR,
+    /* foot of the first flight and head of the second — these are the
+       two places a walker reaches and can change storey from */
+    bottom: { x: cxL, z: zTop + run * 0.6 },
+    top: { x: cxR, z: zLand1 - run * (steps - 0.4) },
+    mid: { x: cx, z: (zLand0 + zLand1) / 2 },
+
+    /** walkable surface height at (x,z): the flights ramp up so the
+     *  camera rises as you climb instead of sliding through the steps */
+    heightAt: function (x, z) {
+      const landH = rise * steps;
+      const w2 = flightW / 2 + 0.12;
+      if (Math.abs(x - cxL) <= w2) {
+        if (z >= zTop - 0.25 && z <= zLand0 + 0.3) {
+          const t = Math.min(1, Math.max(0, (z - zTop) / Math.max(runDepth, 0.001)));
+          return 0.3 + landH * t;
+        }
+      }
+      if (z >= zLand0 - 0.3 && z <= zLand1 + 0.3 && Math.abs(x - cx) <= totalW / 2 + 0.12) {
+        return 0.3 + landH;
+      }
+      if (Math.abs(x - cxR) <= w2) {
+        const lo = zLand1 - runDepth - 0.3;
+        if (z >= lo && z <= zLand1 + 0.3) {
+          const t = Math.min(1, Math.max(0, (zLand1 - z) / Math.max(runDepth, 0.001)));
+          return 0.3 + landH + landH * t;
+        }
+      }
+      return 0.3;
+    },
+  };
+}
+
+/**
+ * U-shaped stair flight. The geometry is centred inside `rect` and
+ * kept at realistic dimensions (1.5 m flights) so it never reaches the
+ * enclosing walls — the enclosure itself is built by app.js, which
+ * also cuts the doorway.
+ */
+export function buildStair(B, rect) {
+  const L = stairLayout(rect);
+  if (L.cw < 2 || L.cd < 2) return;
+
+  const pad = 0.34;
+  const totalD = L.totalD, totalW = L.totalW;
+  const zTop = L.zTop, zLand0 = L.zLand0, zLand1 = L.zLand1;
+  const cxL = L.cxL, cxR = L.cxR, cx = L.cx;
+  const steps = L.steps, rise = L.rise, run = L.run;
+  const landD = L.landD;
+
   /* flight 1 — climbs toward +z on the west side */
   for (let i = 0; i < steps; i++) {
     const h = rise * (i + 1);
     const z = zTop + run * (i + 0.5);
-    B.box("stair", flightW, h, run + 0.015, cxL, 0.3 + h / 2, z, 0);
+    B.box("stair", L.flightW, h, run + 0.015, cxL, 0.3 + h / 2, z, 0);
   }
   /* half-landing spanning both flights */
   const landH = rise * steps;
@@ -613,7 +676,7 @@ export function buildStair(B, rect) {
   for (let i = 0; i < steps; i++) {
     const h = rise * (steps + i + 1);
     const z = zLand1 - run * (i + 0.5);
-    B.box("stair", flightW, h, run + 0.015, cxR, 0.3 + h / 2, z, 0);
+    B.box("stair", L.flightW, h, run + 0.015, cxR, 0.3 + h / 2, z, 0);
   }
   /* handrails along the open well */
   const railTop = 0.3 + rise * steps * 2 + 0.95;
@@ -621,6 +684,6 @@ export function buildStair(B, rect) {
   const railZ1 = zLand1 - 0.2;
   const railD = Math.max(0.4, railZ1 - railZ0);
   const railMid = (railZ0 + railZ1) / 2;
-  B.box("metal", 0.05, 0.95, railD, cxL + flightW / 2 + 0.03, railTop - 0.48, railMid, 0);
-  B.box("metal", 0.05, 0.95, railD, cxR - flightW / 2 - 0.03, railTop - 0.48, railMid, 0);
+  B.box("metal", 0.05, 0.95, railD, cxL + L.flightW / 2 + 0.03, railTop - 0.48, railMid, 0);
+  B.box("metal", 0.05, 0.95, railD, cxR - L.flightW / 2 - 0.03, railTop - 0.48, railMid, 0);
 }

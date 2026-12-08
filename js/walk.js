@@ -18,6 +18,7 @@ export class WalkController {
 
     this.eye = opts.eye != null ? opts.eye : 1.62;
     this.floorY = opts.floorY != null ? opts.floorY : 0.3;
+    this.groundY = opts.groundY || null;   // e.g. stair ramps
     this.radius = opts.radius != null ? opts.radius : 0.33;
     this.speed = opts.speed != null ? opts.speed : 3.3;
     this.sens = opts.sens != null ? opts.sens : 0.0022;
@@ -180,13 +181,18 @@ export class WalkController {
     this._apply();
   }
 
+  /** walkable surface height under the player (stairs ramp upward) */
+  floorAt(x, z) {
+    return this.groundY ? this.groundY(x, z) : this.floorY;
+  }
+
   _apply() {
     /* the bob sways along the camera's right vector so it reads as
        footsteps rather than a vertical wobble */
     const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw);
     this.camera.position.set(
       this.pos.x + cy * this.bobX,
-      this.floorY + this.eye + this.bobY,
+      this.floorAt(this.pos.x, this.pos.z) + this.eye + this.bobY,
       this.pos.z - sy * this.bobX
     );
     this.camera.rotation.set(this.pitch, this.yaw, this.roll, "YXZ");
