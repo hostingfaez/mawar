@@ -268,6 +268,34 @@ function netRack(B, cx, cz, a) {
   p("rubber", 0.09, 0.08, 0.09, 0.28, 0.04, -0.34);
 }
 
+/* ---------- building infrastructure: Wi-Fi AP + CCTV ---------- */
+
+/** Wall-mounted Wi-Fi access point: flat body, status LEDs, two antennas.
+ *  Mounted at (x, y, z); `a` rotates it so the face looks into the room
+ *  (0 = face +z, PI = face -z, PI/2 = face +x, -PI/2 = face -x). */
+export function accessPoint(B, x, y, z, a) {
+  const p = place(B, x, z, a);
+  p("white", 0.46, 0.30, 0.12, 0, y, 0);                 // body
+  p("part", 0.40, 0.24, 0.02, 0, y, 0.072);              // face plate
+  p("led", 0.055, 0.035, 0.02, -0.12, y - 0.03, 0.086);  // status LEDs
+  p("led", 0.055, 0.035, 0.02, 0.12, y - 0.03, 0.086);
+  p("metal", 0.03, 0.32, 0.03, -0.15, y + 0.30, -0.02);  // antennas
+  p("metal", 0.03, 0.32, 0.03, 0.15, y + 0.30, -0.02);
+}
+
+/** IP CCTV bullet camera on a wall bracket, aimed into the room.
+ *  The mounting face sits at local z≈0 against the wall; the body and
+ *  lens reach out along +z into the room. */
+export function cctvCam(B, x, y, z, a) {
+  const p = place(B, x, z, a);
+  p("metal", 0.13, 0.26, 0.05, 0, y + 0.18, 0.02);       // wall plate
+  p("metal", 0.07, 0.07, 0.16, 0, y + 0.18, 0.13);       // arm
+  p("rackfac", 0.16, 0.16, 0.40, 0, y + 0.13, 0.36);     // bullet body
+  p("metal", 0.15, 0.15, 0.06, 0, y + 0.13, 0.585);      // lens hood
+  p("led", 0.12, 0.12, 0.02, 0, y + 0.13, 0.62);         // IR ring
+  p("screen", 0.09, 0.09, 0.03, 0, y + 0.13, 0.628);     // lens
+}
+
 function roundTable(B, cx, cz, r, chairs, faceOut) {
   B.cyl("wood", r, r, 0.06, cx, 0.745, cz, 24);
   B.cyl("woodDark", r - 0.04, r - 0.04, 0.07, cx, 0.695, cz, 24);  // apron

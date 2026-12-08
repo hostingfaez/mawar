@@ -5,7 +5,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "../vendor/OrbitControls.js";
 import { FLOORS, TYPE_META } from "./data.js";
-import { createBuilder, furnishRoom, buildStair, stairLayout } from "./furniture.js";
+import { createBuilder, furnishRoom, buildStair, stairLayout, accessPoint, cctvCam } from "./furniture.js";
 import { WalkController } from "./walk.js";
 
 /* ---------- dom ---------- */
@@ -727,6 +727,44 @@ function makeRoom(room) {
   };
 }
 
+/* Wi-Fi APs and CCTV cameras, mounted high on walls — the building's
+ * network and security kit made visible while walking through. */
+function placeInfra(group, floor) {
+  const ib = createBuilder({ collide: false });
+  const rooms = (floor.rooms || []).map(function (r) {
+    return {
+      id: r.id, type: r.type,
+      rect: { x1: wx(r.x[0]), z1: wz(r.x[1]), x2: wx(r.x[2]), z2: wz(r.x[3]) },
+    };
+  });
+  function area(r) { return (r.rect.x2 - r.rect.x1) * (r.rect.z2 - r.rect.z1); }
+  rooms.sort(function (a, b) { return area(b) - area(a); });
+
+  /* two access points on the north walls of the biggest data-ish rooms */
+  rooms.filter(function (r) {
+    return r.type === "lab" || r.type === "common" || r.type === "network";
+  }).slice(0, 2).forEach(function (r) {
+    const cx = (r.rect.x1 + r.rect.x2) / 2;
+    accessPoint(ib, cx, 2.38, r.rect.z1 + 0.24, 0);        // face +z into room
+    /* a second one on the south wall if the room is wide enough */
+    if (area(r) > 90) accessPoint(ib, cx, 2.38, r.rect.z2 - 0.24, Math.PI);
+  });
+
+  /* two CCTV cameras mounted flat on side walls, aimed across the room */
+  rooms.filter(function (r) {
+    return r.type === "common" || r.type === "network" || r.type === "hall";
+  }).slice(0, 2).forEach(function (r, i) {
+    const cz = (r.rect.z1 + r.rect.z2) / 2;
+    if (i % 2 === 0) {
+      cctvCam(ib, r.rect.x2 - 0.05, 2.45, cz, Math.PI / 2);    // east wall, aim west into room
+    } else {
+      cctvCam(ib, r.rect.x1 + 0.05, 2.45, cz, -Math.PI / 2);   // west wall, aim east into room
+    }
+  });
+
+  group.add(ib.build());
+}
+
 function buildFloor(floor) {
   /* tear down previous */
   if (floorGroup) {
@@ -823,6 +861,9 @@ function buildFloor(floor) {
     stairTriggers.push({ id: c.id, coreKey: c.coreKey || c.id, up: L.top, down: L.bottom, mid: L.mid });
     stairSurfaces.push(L);
   });
+
+  /* Wi-Fi APs + CCTV cameras around the floor */
+  placeInfra(floorGroup, floor);
 
   scene.add(floorGroup);
 

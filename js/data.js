@@ -95,7 +95,7 @@ const FLOORS = [
         pcs: 0, drops: 8, ap: 1, cctv: 1,
         vlan: "VLAN 20 & VLAN 10",
         vlanName: "NOC & Network Management / Server Farm & Storage", closet: "MDF",
-        furn: { kind: "noc", count: 6, racks: 4 },
+        furn: { kind: "noc", count: 1, racks: 4 },
         doors: [["w", 225], ["e", 157], ["e", 223], ["s", 527]],
         desc: "Ground Floor Network Operations Centre paired with the Main Server Room. Houses the HA server cluster, 100TB SAN, immutable backup NAS and the 32-channel NVR, with operator desks facing a four-panel Grafana video wall. Climate held at 18–21 °C with biometric + RFID access control.",
       },
