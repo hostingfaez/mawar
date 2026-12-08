@@ -254,7 +254,7 @@ function parseDoors(list, rect) {
   if (!list) return null;
   const out = {};
   list.forEach(function (d) {
-    const side = d[0], atPx = d[1], w = d[2] || 1.5;
+    const side = d[0], atPx = d[1], w = d[2] || 3.2;
     const isX = (side === "n" || side === "s");
     const c = isX ? wx(atPx) : wz(atPx);
     const a = isX ? rect.x1 : rect.z1;
@@ -362,7 +362,7 @@ function buildFloor(floor) {
   function doorZones(room, rect) {
     return (room.doors || []).map(function (d) {
       const side = d[0], at = d[1];
-      const half = (d[2] || 1.5) / 2 + 0.6;
+      const half = (d[2] || 3.2) / 2 + 0.6;
       const deep = 1.3;
       if (side === "n") return { x1: wx(at) - half, z1: rect.z1 - deep, x2: wx(at) + half, z2: rect.z1 + deep };
       if (side === "s") return { x1: wx(at) - half, z1: rect.z2 - deep, x2: wx(at) + half, z2: rect.z2 + deep };

@@ -34,11 +34,11 @@ const TYPE_META = {
  * own cell between the IDF and the south band. */
 const CORE_A = {
   id: "stair-a", x: [225, 115, 335, 170],
-  doors: [["s", 280, 1.6]],
+  doors: [["s", 280, 3]],
 };
 const CORE_B = {
   id: "stair-b", x: [400, 145, 460, 200],
-  doors: [["w", 172, 1.6]],
+  doors: [["w", 172, 3]],
 };
 
 const STAIR_C = {
@@ -68,7 +68,7 @@ const FLOORS = [
         pcs: 0, drops: 5, ap: 2, cctv: 1,
         vlan: "VLAN 90", vlanName: "Visitor / Guest Wi-Fi", closet: "MDF",
         furn: { kind: "lobby" },
-        doors: [["e", 180], ["e", 316], ["s", 235, 2.6]],
+        doors: [["e", 180], ["e", 316], ["s", 235, 5]],
         desc: "Double-height open lobby at the west end of the floor, with informal seating for group work. Served by captive-portal guest Wi-Fi with client isolation. The main entrance opens due south and the west stair core rises from here.",
       },
       {
@@ -86,7 +86,7 @@ const FLOORS = [
         pcs: 0, drops: 7, ap: 1, cctv: 1,
         vlan: "VLAN 30", vlanName: "Academic & Admin Staff (Wired)", closet: "MDF",
         furn: { kind: "reception" },
-        doors: [["w", 316], ["n", 397], ["e", 316], ["s", 397, 2.6]],
+        doors: [["w", 316], ["n", 397], ["e", 316], ["s", 397, 5]],
         desc: "Main entrance and visitor reception for Blok Mawar. Reception counter, visitor log workstation and access-control reader terminate here, with waiting seating along the south glazing.",
       },
       {
