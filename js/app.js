@@ -49,6 +49,10 @@ const PLATE_H = 0.3;
 const WALL_H = 2.4;
 const WALL_T = 0.14;
 const TOP = PLATE_H + WALL_H;      // 2.7
+/* Walls are drawn but not solid: with doorways the walker kept getting
+   hemmed in against them. Furniture and the building edge still stop
+   you, so it reads as a building without ever trapping anyone. */
+const WALL_COLLISION = false;
 const LABEL_Y = TOP + 0.55;
 
 /* ---------- three basics ---------- */
@@ -211,7 +215,7 @@ function buildWalls(group, rect, doors, mat) {
       m.position.set((s[0] + s[1]) / 2, hy, z);
       m.userData.keepMat = true;
       group.add(m);
-      colliders.push({
+      if (WALL_COLLISION) colliders.push({
         x1: s[0], z1: z - T / 2, x2: s[1], z2: z + T / 2,
       });
     });
@@ -226,7 +230,7 @@ function buildWalls(group, rect, doors, mat) {
       m.position.set(x, hy, (s[0] + s[1]) / 2);
       m.userData.keepMat = true;
       group.add(m);
-      colliders.push({
+      if (WALL_COLLISION) colliders.push({
         x1: x - T / 2, z1: s[0], x2: x + T / 2, z2: s[1],
       });
     });
