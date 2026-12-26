@@ -4,6 +4,7 @@
 
 import * as THREE from "three";
 import { OrbitControls } from "../vendor/OrbitControls.js";
+import { RoomEnvironment } from "../vendor/RoomEnvironment.js";
 import { FLOORS, TYPE_META } from "./data.js";
 import {
   createBuilder,
@@ -71,6 +72,38 @@ const TOP = PLATE_H + WALL_H; // 2.7
 const WALL_COLLISION = true;
 const LABEL_Y = TOP + 0.55;
 
+/* ---------- VIS-01 / SHADOW-01 tuning ---------- */
+/* P-11 owner-approved ceiling emissive starting value (was 0.92). */
+const CEILING_EMISSIVE = 0.82;
+/* VIS-01: one neutral RoomEnvironment PMREM shared by Orbit and Walk.
+   The environment provides part of the ambient fill, so the direct
+   ambient lights are reduced on the eligible path. The no-environment
+   fallback (software / unknown renderer, or PMREM failure) keeps the
+   previously verified baseline levels so interiors stay readable —
+   never apply the reduced environment values to the fallback path. */
+const LIGHT_ENV = {
+  hemi: 0.55,
+  ambient: 0.1,
+  key: 1.35,
+  fill: 0.5,
+  rim: 0.28,
+  walk: 1.9,
+};
+const LIGHT_NOENV = {
+  hemi: 0.85,
+  ambient: 0.18,
+  key: 1.35,
+  fill: 0.5,
+  rim: 0.28,
+  walk: 2.1,
+};
+/* SHADOW-01: measured light-space coverage of the 70×35 m building, its
+   slab and a 2 m ground ring is 79.91 × 65.82 m (slab+walls 74.29 ×
+   63.25 m); the historical proposed 84 × 60 m box does not cover the
+   light-space height. 82 × 69 m is the smallest safe box with ≥1 m
+   margin around the full footprint, walls and 2 m shadow ring. */
+const SHADOW_BOUNDS = { left: -41, right: 41, top: 34.5, bottom: -34.5 };
+
 /* ---------- three basics ---------- */
 let renderer, scene, camera, controls, raycaster;
 const mouse = new THREE.Vector2();
@@ -82,11 +115,28 @@ let activeId = null;
 let currentFloor = FLOORS[0];
 let webglOk = true;
 let ceilingMesh = null; // shown only while walking inside
-let skyTexture = null; // sunset skybox, walk mode only
+let skyTexture = null; // natural daylight skybox, walk mode only
 let outdoorGroup = null; // ground + skyline outside, walk mode only
 let walkLight = null;
 let walk = null; // first-person controller
 let mode = "orbit"; // "orbit" | "walk"
+let envTarget = null; // kept PMREM render target (session-long)
+const ENV_STATE = {
+  eligible: false,
+  software: false,
+  reason: "not evaluated",
+  rendererName: null,
+  vendorName: null,
+  webgl2: false,
+  generated: false,
+  pmremRuns: 0,
+  generationCount: 0,
+  initMs: 0,
+  backend: "none",
+  lighting: "no-env",
+  textureUuid: null,
+  initError: null,
+};
 
 /* ---------- textures ---------- */
 
@@ -242,9 +292,11 @@ function makeMuralTexture(seed) {
   return new THREE.CanvasTexture(c);
 }
 
-/** A real sunset skybox (equirectangular): zenith indigo, horizon gold,
- *  warm ground below, a low sun and a few cloud streaks. Because it is
- *  mapped to the world, the sunset reads correctly whichever way you face. */
+/** A natural daylight skybox (equirectangular) for the Malaysian campus:
+ *  soft daylight-blue zenith fading to a pale hazy horizon, muted ground
+ *  haze below, a restrained high sun glow and soft white cloud streaks —
+ *  no sunset orange/purple, no image assets. Because it is mapped to the
+ *  world, the daylight reads correctly whichever way you face. */
 function makeSkyTexture() {
   const W = 1024,
     H = 512;
@@ -252,49 +304,54 @@ function makeSkyTexture() {
   c.width = W;
   c.height = H;
   const g = c.getContext("2d");
+  const rnd = (n) => {
+    const x = Math.sin(97.13 + n * 41.7) * 43758.5453;
+    return x - Math.floor(x);
+  };
 
   /* vertical gradient: top = up (zenith), middle = horizon, bottom = down */
   const grad = g.createLinearGradient(0, 0, 0, H);
-  grad.addColorStop(0.0, "#141d4a"); // zenith, deep indigo
-  grad.addColorStop(0.22, "#2f3f86");
-  grad.addColorStop(0.38, "#6b5aa0");
-  grad.addColorStop(0.47, "#b65f8c"); // pink band above the horizon
-  grad.addColorStop(0.52, "#ef8a4e"); // horizon glow
-  grad.addColorStop(0.58, "#f6b45c");
-  grad.addColorStop(0.66, "#e79a63");
-  grad.addColorStop(0.8, "#7c5a54"); // warm ground haze
-  grad.addColorStop(1.0, "#2c2230"); // nadir
+  grad.addColorStop(0.0, "#7aa7d4"); // zenith — soft daylight blue
+  grad.addColorStop(0.18, "#8fb5dc");
+  grad.addColorStop(0.34, "#b4d0e6");
+  grad.addColorStop(0.44, "#d4e2ed");
+  grad.addColorStop(0.5, "#e8eef2"); // pale hazy horizon
+  grad.addColorStop(0.55, "#dde2e0"); // below-horizon haze
+  grad.addColorStop(0.7, "#b9c0b6");
+  grad.addColorStop(1.0, "#8d968a"); // muted ground haze (nadir)
   g.fillStyle = grad;
   g.fillRect(0, 0, W, H);
 
-  /* a bright sun sitting on the horizon */
-  const sunX = W * 0.5,
-    sunY = H * 0.53;
-  const rg = g.createRadialGradient(sunX, sunY, 8, sunX, sunY, 260);
-  rg.addColorStop(0, "rgba(255,244,206,1)");
-  rg.addColorStop(0.12, "rgba(255,220,150,0.85)");
-  rg.addColorStop(0.4, "rgba(255,170,110,0.35)");
-  rg.addColorStop(1, "rgba(255,150,110,0)");
+  /* restrained high daylight sun glow (no low orange sun) */
+  const sunX = W * 0.68,
+    sunY = H * 0.2;
+  const rg = g.createRadialGradient(sunX, sunY, 6, sunX, sunY, 150);
+  rg.addColorStop(0, "rgba(255,253,246,0.6)");
+  rg.addColorStop(0.18, "rgba(255,252,242,0.28)");
+  rg.addColorStop(0.5, "rgba(255,251,240,0.08)");
+  rg.addColorStop(1, "rgba(255,251,240,0)");
   g.fillStyle = rg;
-  g.fillRect(sunX - 300, sunY - 300, 600, 600);
-  /* sun disc */
-  g.fillStyle = "rgba(255,248,224,0.95)";
+  g.fillRect(sunX - 170, sunY - 170, 340, 340);
+  /* soft sun disc */
+  g.fillStyle = "rgba(255,254,248,0.72)";
   g.beginPath();
-  g.arc(sunX, sunY, 34, 0, 6.284);
+  g.arc(sunX, sunY, 20, 0, 6.284);
   g.fill();
 
-  /* soft cloud streaks near the horizon */
-  for (let i = 0; i < 14; i++) {
-    const y = H * (0.3 + Math.random() * 0.22);
-    const w = 120 + Math.random() * 320;
-    const h = 6 + Math.random() * 16;
-    const x = Math.random() * W;
-    const tint = ["#f7c98f", "#e79ab0", "#c98fd6", "#ffd9a8"][i % 4];
-    g.globalAlpha = 0.32 + Math.random() * 0.22;
+  /* soft neutral-white cloud streaks, wrapped across the seam */
+  for (let i = 0; i < 16; i++) {
+    const y = H * (0.24 + rnd(i + 11) * 0.22);
+    const w = 100 + rnd(i + 3) * 300;
+    const h = 6 + rnd(i + 5) * 20;
+    const x = rnd(i + 21) * W;
+    const tint = ["#ffffff", "#f5f8fb", "#e9eff5"][i % 3];
+    g.globalAlpha = 0.16 + rnd(i + 7) * 0.22;
     g.fillStyle = tint;
-    g.beginPath();
-    g.ellipse(x, y, w, h, 0, 0, 6.284);
-    g.fill();
+    for (let k = -1; k <= 1; k++) {
+      g.beginPath();
+      g.ellipse(x + k * W, y, w, h, 0, 0, 6.284);
+      g.fill();
+    }
   }
   g.globalAlpha = 1;
 
@@ -308,27 +365,31 @@ function makeSkyTexture() {
 function makeOutdoor() {
   const grp = new THREE.Group();
 
-  /* warm ground fading out to the horizon */
+  /* neutral daylight campus ground (geometry unchanged) */
   const groundTex = (function () {
     const c = document.createElement("canvas");
     c.width = c.height = 256;
     const g = c.getContext("2d");
-    g.fillStyle = "#6e6350";
+    const rnd = (n) => {
+      const x = Math.sin(31.7 + n * 17.3) * 43758.5453;
+      return x - Math.floor(x);
+    };
+    g.fillStyle = "#8f9987";
     g.fillRect(0, 0, 256, 256);
     for (let i = 0; i < 400; i++) {
       g.fillStyle =
         "rgba(" +
-        ((120 + Math.random() * 60) | 0) +
+        ((108 + rnd(i) * 46) | 0) +
         "," +
-        ((105 + Math.random() * 55) | 0) +
+        ((124 + rnd(i + 500) * 42) | 0) +
         "," +
-        ((78 + Math.random() * 45) | 0) +
-        ",0.5)";
+        ((98 + rnd(i + 900) * 38) | 0) +
+        ",0.42)";
       g.beginPath();
       g.arc(
-        Math.random() * 256,
-        Math.random() * 256,
-        6 + Math.random() * 22,
+        rnd(i + 50) * 256,
+        rnd(i + 90) * 256,
+        6 + rnd(i + 7) * 22,
         0,
         6.284,
       );
@@ -343,10 +404,11 @@ function makeOutdoor() {
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(620, 620),
     new THREE.MeshStandardMaterial({
-      color: 0x7a6c56,
+      color: 0xffffff,
       map: groundTex,
       roughness: 1.0,
       metalness: 0,
+      envMapIntensity: 0.3,
     }),
   );
   ground.rotation.x = -Math.PI / 2;
@@ -354,8 +416,8 @@ function makeOutdoor() {
   ground.receiveShadow = true;
   grp.add(ground);
 
-  /* a low distant skyline so the horizon is not empty */
-  const silhMat = new THREE.MeshBasicMaterial({ color: 0x2a2440 });
+  /* a low distant skyline in soft daylight haze (geometry unchanged) */
+  const silhMat = new THREE.MeshBasicMaterial({ color: 0x8794a6 });
   for (let i = 0; i < 26; i++) {
     const ang = (i / 26) * Math.PI * 2;
     const r = 150 + (i % 3) * 22;
@@ -368,6 +430,134 @@ function makeOutdoor() {
 
   grp.visible = false;
   return grp;
+}
+
+/* ---------- VIS-01: renderer eligibility + one-time neutral PMREM ---------- */
+/* P-7 lightweight adaptive path: only a reliably identified hardware
+   (WebGL2) renderer gets the PMREM environment. Confirmed software
+   renderers (SwiftShader/llvmpipe/…), unavailable identification or
+   unrecognised strings skip it conservatively and use the verified
+   no-environment lighting levels. No new 2D fallback is introduced here —
+   the existing genuine WebGL-failure fallback is untouched. */
+const SOFTWARE_RENDERER_RE =
+  /swiftshader|llvmpipe|softpipe|lavapipe|software|mesa offscreen|basic render driver|microsoft basic/i;
+const HARDWARE_RENDERER_RE =
+  /nvidia|geforce|quadro|rtx|gtx|radeon|\bamd\b|intel|iris|uhd|\bhd graphics\b|apple|mali|adreno|powervr|qualcomm|\barc\b/i;
+
+function detectGpu() {
+  let rendererName = null,
+    vendorName = null,
+    probeError = null;
+  try {
+    const gl = renderer.getContext();
+    const ext =
+      gl && gl.getExtension
+        ? gl.getExtension("WEBGL_debug_renderer_info")
+        : null;
+    if (!ext) {
+      probeError = "WEBGL_debug_renderer_info unavailable";
+    } else {
+      rendererName = gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || null;
+      vendorName = gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) || null;
+    }
+  } catch (e) {
+    probeError = String(e);
+  }
+  const combined = ((vendorName || "") + " " + (rendererName || "")).trim();
+  const webgl2 = !!(renderer.capabilities && renderer.capabilities.isWebGL2);
+  let eligible = false,
+    software = false,
+    reason = "";
+  if (combined && SOFTWARE_RENDERER_RE.test(combined)) {
+    software = true;
+    reason = "software renderer";
+  } else if (!rendererName) {
+    reason = "renderer identification unavailable";
+  } else if (!HARDWARE_RENDERER_RE.test(combined)) {
+    reason = "unrecognised renderer (conservative skip)";
+  } else if (!webgl2) {
+    reason = "WebGL2 unavailable";
+  } else {
+    eligible = true;
+    reason = "hardware renderer";
+  }
+  return {
+    rendererName: rendererName,
+    vendorName: vendorName,
+    webgl2: webgl2,
+    software: software,
+    eligible: eligible,
+    reason: reason,
+    probeError: probeError,
+  };
+}
+
+function walkLightIntensity() {
+  return ENV_STATE.lighting === "env" ? LIGHT_ENV.walk : LIGHT_NOENV.walk;
+}
+
+function setupEnvironment() {
+  const t0 = performance.now();
+  const gpu = detectGpu();
+  ENV_STATE.rendererName = gpu.rendererName;
+  ENV_STATE.vendorName = gpu.vendorName;
+  ENV_STATE.webgl2 = gpu.webgl2;
+  ENV_STATE.software = gpu.software;
+  ENV_STATE.eligible = gpu.eligible;
+  ENV_STATE.reason = gpu.probeError
+    ? gpu.reason + " (" + gpu.probeError + ")"
+    : gpu.reason;
+
+  if (gpu.eligible) {
+    let roomEnv = null,
+      pmrem = null;
+    ENV_STATE.pmremRuns++;
+    try {
+      pmrem = new THREE.PMREMGenerator(renderer);
+      roomEnv = new RoomEnvironment(renderer);
+      const target = pmrem.fromScene(roomEnv, 0.04);
+      envTarget = target;
+      scene.environment = target.texture;
+      ENV_STATE.generated = true;
+      ENV_STATE.generationCount++;
+      ENV_STATE.backend = "room-environment";
+      ENV_STATE.lighting = "env";
+      ENV_STATE.textureUuid = target.texture.uuid;
+    } catch (e) {
+      ENV_STATE.generated = false;
+      ENV_STATE.backend = "none";
+      ENV_STATE.lighting = "no-env";
+      ENV_STATE.reason = "PMREM generation failed";
+      ENV_STATE.initError = String(e);
+      if (envTarget) {
+        try {
+          envTarget.dispose();
+        } catch (_) {}
+        envTarget = null;
+      }
+      scene.environment = null;
+      ENV_STATE.textureUuid = null;
+    } finally {
+      /* temporary initialization resources: the room scene and the PMREM
+         generator are disposed once the environment target exists */
+      if (roomEnv && roomEnv.dispose) {
+        try {
+          roomEnv.dispose();
+        } catch (_) {}
+      }
+      if (pmrem) {
+        try {
+          pmrem.dispose();
+        } catch (_) {}
+      }
+    }
+  } else {
+    ENV_STATE.generated = false;
+    ENV_STATE.backend = "none";
+    ENV_STATE.lighting = "no-env";
+    ENV_STATE.textureUuid = null;
+  }
+  ENV_STATE.initMs = +(performance.now() - t0).toFixed(2);
 }
 
 function initGL() {
@@ -402,6 +592,12 @@ function initGL() {
 
   scene = new THREE.Scene();
 
+  /* VIS-01: one neutral RoomEnvironment PMREM shared by both modes; the
+     environment state is fixed once here and never toggled in setMode or
+     buildFloor (no runtime shader recompiles on interaction) */
+  setupEnvironment();
+  const L = ENV_STATE.lighting === "env" ? LIGHT_ENV : LIGHT_NOENV;
+
   camera = new THREE.PerspectiveCamera(
     42,
     stage.clientWidth / stage.clientHeight,
@@ -423,19 +619,21 @@ function initGL() {
 
   raycaster = new THREE.Raycaster();
 
-  /* lights — a warm key that casts shadows, a cool fill, and enough
-     ambient that the interiors never go black */
-  scene.add(new THREE.HemisphereLight(0xdceaff, 0x4a5568, 0.85));
-  scene.add(new THREE.AmbientLight(0xffffff, 0.18));
+  /* lights — fixed count (6): a neutral key that casts shadows, a cool
+     fill, a gentle rim, hemisphere/ambient fill (reduced when the PMREM
+     environment is active), and the walk follower light */
+  scene.add(new THREE.HemisphereLight(0xdceaff, 0x4a5568, L.hemi));
+  scene.add(new THREE.AmbientLight(0xffffff, L.ambient));
 
-  const key = new THREE.DirectionalLight(0xfff4e2, 1.35);
+  const key = new THREE.DirectionalLight(0xfff4e2, L.key);
   key.position.set(58, 88, 46);
   key.castShadow = true;
   key.shadow.mapSize.set(2048, 2048);
-  key.shadow.camera.left = -58;
-  key.shadow.camera.right = 58;
-  key.shadow.camera.top = 58;
-  key.shadow.camera.bottom = -58;
+  /* SHADOW-01: measured smallest safe 82×69 m light-space box */
+  key.shadow.camera.left = SHADOW_BOUNDS.left;
+  key.shadow.camera.right = SHADOW_BOUNDS.right;
+  key.shadow.camera.top = SHADOW_BOUNDS.top;
+  key.shadow.camera.bottom = SHADOW_BOUNDS.bottom;
   key.shadow.camera.near = 1;
   key.shadow.camera.far = 260;
   key.shadow.bias = -0.0007;
@@ -443,11 +641,11 @@ function initGL() {
   scene.add(key);
   scene.add(key.target);
 
-  const fill = new THREE.DirectionalLight(0x9dc4ff, 0.5);
+  const fill = new THREE.DirectionalLight(0x9dc4ff, L.fill);
   fill.position.set(-52, 34, -42);
   scene.add(fill);
 
-  const rim = new THREE.DirectionalLight(0xcfe4ff, 0.28);
+  const rim = new THREE.DirectionalLight(0xcfe4ff, L.rim);
   rim.position.set(-18, 26, 58);
   scene.add(rim);
 
@@ -462,6 +660,7 @@ function initGL() {
       roughness: 0.92,
       metalness: 0.03,
       map: makeFloorTexture(),
+      envMapIntensity: 0.4,
     }),
   );
   slab.position.y = -0.25;
@@ -499,8 +698,9 @@ function initGL() {
       roughness: 0.95,
       metalness: 0.0,
       emissive: 0xc3d2e6,
-      emissiveIntensity: 0.92,
+      emissiveIntensity: CEILING_EMISSIVE, // P-11 owner-approved 0.82 (was 0.92)
       map: makeCeilingTexture(),
+      envMapIntensity: 0.3,
     }),
   );
   ceilSlab.position.y = TOP + 0.09;
@@ -515,12 +715,14 @@ function initGL() {
     emissiveIntensity: 1.15,
     roughness: 0.45,
     metalness: 0.0,
+    envMapIntensity: 0.4,
   });
   const trimGeo = new THREE.BoxGeometry(2.5, 0.06, 1.32);
   const trimMat = new THREE.MeshStandardMaterial({
     color: 0xc3ccd8,
     roughness: 0.6,
     metalness: 0.1,
+    envMapIntensity: 0.3,
   });
   for (let ix = -3; ix <= 3; ix++) {
     for (let iz = -1; iz <= 1; iz++) {
@@ -538,7 +740,8 @@ function initGL() {
   ceilingMesh.visible = false;
   scene.add(ceilingMesh);
 
-  /* a warm sunset sky, visible through the glazing outside */
+  /* natural daylight sky, visible through the glazing outside — this is
+     background presentation only, kept separate from environment lighting */
   skyTexture = makeSkyTexture();
   scene.background = null;
   outdoorGroup = makeOutdoor();
@@ -830,6 +1033,7 @@ function wallMat() {
       roughness: 0.66,
       metalness: 0.03,
       side: THREE.DoubleSide,
+      envMapIntensity: 0.55,
     });
   }
   return WALL_MAT;
@@ -874,6 +1078,7 @@ function roomMaterials(room, color) {
         emissive: color,
         emissiveIntensity: 0.0,
         map: getFloorTexture(),
+        envMapIntensity: 0.35,
       }),
       edges: new THREE.LineBasicMaterial({
         color: color,
@@ -2003,7 +2208,7 @@ function setMode(next) {
     if (ceilingMesh) ceilingMesh.visible = true;
     if (skyTexture) scene.background = skyTexture;
     if (outdoorGroup) outdoorGroup.visible = true;
-    if (walkLight) walkLight.intensity = 2.1;
+    if (walkLight) walkLight.intensity = walkLightIntensity();
 
     /* the translucent room volumes are an orbit-view aid — from inside
        they just wash the whole view with tint */
@@ -2093,6 +2298,51 @@ autoBtn.addEventListener("click", function () {
 
 /* ---------- init ---------- */
 
+/* VIS-01 warm-up: prepare every shader program (both viewing modes — incl.
+   the ceiling, outdoor ground and sky equirect background) under the
+   loading state, so no shader compiles happen on the first walk entry or
+   on later mode/floor switches. The canvas is still covered by the
+   loading overlay; the orbit presentation is restored before animate(). */
+function warmUpRenderer() {
+  if (!webglOk || !renderer || !scene || !camera) return;
+  renderer.compile(scene, camera);
+  const bg = scene.background;
+  const ceilVis = ceilingMesh ? ceilingMesh.visible : false;
+  const outVis = outdoorGroup ? outdoorGroup.visible : false;
+  const wl = walkLight ? walkLight.intensity : 0;
+  if (ceilingMesh) ceilingMesh.visible = true;
+  if (outdoorGroup) outdoorGroup.visible = true;
+  if (skyTexture) scene.background = skyTexture;
+  if (walkLight) walkLight.intensity = walkLightIntensity();
+  renderer.render(scene, camera);
+  if (ceilingMesh) ceilingMesh.visible = ceilVis;
+  if (outdoorGroup) outdoorGroup.visible = outVis;
+  scene.background = bg;
+  if (walkLight) walkLight.intensity = wl;
+  renderer.render(scene, camera);
+}
+
+function envInfoSnapshot() {
+  return {
+    eligible: ENV_STATE.eligible,
+    software: ENV_STATE.software,
+    reason: ENV_STATE.reason,
+    rendererName: ENV_STATE.rendererName,
+    vendorName: ENV_STATE.vendorName,
+    webgl2: ENV_STATE.webgl2,
+    generated: ENV_STATE.generated,
+    pmremRuns: ENV_STATE.pmremRuns,
+    generationCount: ENV_STATE.generationCount,
+    initMs: ENV_STATE.initMs,
+    backend: ENV_STATE.backend,
+    lighting: ENV_STATE.lighting,
+    textureUuid: ENV_STATE.textureUuid,
+    initError: ENV_STATE.initError,
+    environmentSet: !!(scene && scene.environment),
+    environmentUuid: scene && scene.environment ? scene.environment.uuid : null,
+  };
+}
+
 async function init() {
   renderTabs();
   renderLegend();
@@ -2142,6 +2392,7 @@ async function init() {
     });
 
     buildFloor(currentFloor);
+    warmUpRenderer();
     animate();
 
     /* resize handling needs the renderer — active only after GL init */
@@ -2161,6 +2412,10 @@ async function init() {
       },
       setMode: setMode,
       selectFloor: selectFloor,
+      /* VIS-01 diagnostics (read-only snapshot for tests/evidence) */
+      get envInfo() {
+        return envInfoSnapshot();
+      },
       /* diagnostics/tests: forget the last stair zone so the next
          trigger entry always shows the prompt */
       resetStairState: function () {
