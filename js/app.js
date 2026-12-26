@@ -5,7 +5,14 @@
 import * as THREE from "three";
 import { OrbitControls } from "../vendor/OrbitControls.js";
 import { FLOORS, TYPE_META } from "./data.js";
-import { createBuilder, furnishRoom, buildStair, stairLayout, accessPoint, cctvCam } from "./furniture.js";
+import {
+  createBuilder,
+  furnishRoom,
+  buildStair,
+  stairLayout,
+  accessPoint,
+  cctvCam,
+} from "./furniture.js";
 import { WalkController } from "./walk.js";
 
 /* ---------- dom ---------- */
@@ -25,7 +32,10 @@ const sidePanel = document.getElementById("sidePanel");
  * when switching storeys. Building is 70m x 35m per the report.   */
 
 const BOUNDS = (function () {
-  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  let x1 = Infinity,
+    y1 = Infinity,
+    x2 = -Infinity,
+    y2 = -Infinity;
   FLOORS.forEach(function (f) {
     f.rooms.forEach(function (r) {
       x1 = Math.min(x1, r.x[0]);
@@ -37,18 +47,22 @@ const BOUNDS = (function () {
   return { x1: x1, y1: y1, x2: x2, y2: y2 };
 })();
 
-const SX = 70 / (BOUNDS.x2 - BOUNDS.x1);   // px -> metres (width)
-const SY = 35 / (BOUNDS.y2 - BOUNDS.y1);   // px -> metres (depth)
+const SX = 70 / (BOUNDS.x2 - BOUNDS.x1); // px -> metres (width)
+const SY = 35 / (BOUNDS.y2 - BOUNDS.y1); // px -> metres (depth)
 
-function wx(px) { return (px - BOUNDS.x1) * SX - 35; }   // -35 .. +35
-function wz(py) { return (py - BOUNDS.y1) * SY - 17.5; } // -17.5 .. +17.5
+function wx(px) {
+  return (px - BOUNDS.x1) * SX - 35;
+} // -35 .. +35
+function wz(py) {
+  return (py - BOUNDS.y1) * SY - 17.5;
+} // -17.5 .. +17.5
 
 /* ---------- constants ---------- */
 const SLAB_TOP = 0;
 const PLATE_H = 0.3;
 const WALL_H = 2.4;
 const WALL_T = 0.14;
-const TOP = PLATE_H + WALL_H;      // 2.7
+const TOP = PLATE_H + WALL_H; // 2.7
 /* Walls are drawn but not solid: with doorways the walker kept getting
    hemmed in against them. Furniture and the building edge still stop
    you, so it reads as a building without ever trapping anyone. */
@@ -60,17 +74,17 @@ let renderer, scene, camera, controls, raycaster;
 const mouse = new THREE.Vector2();
 let floorGroup = null;
 let pickMeshes = [];
-let roomObjs = {};          // id -> { plate, volume, edges, walls, label, color }
+let roomObjs = {}; // id -> { plate, volume, edges, walls, label, color }
 let hoveredId = null;
 let activeId = null;
 let currentFloor = FLOORS[0];
 let webglOk = true;
-let ceilingMesh = null;     // shown only while walking inside
-let skyTexture = null;      // sunset skybox, walk mode only
-let outdoorGroup = null;    // ground + skyline outside, walk mode only
+let ceilingMesh = null; // shown only while walking inside
+let skyTexture = null; // sunset skybox, walk mode only
+let outdoorGroup = null; // ground + skyline outside, walk mode only
 let walkLight = null;
-let walk = null;            // first-person controller
-let mode = "orbit";         // "orbit" | "walk"
+let walk = null; // first-person controller
+let mode = "orbit"; // "orbit" | "walk"
 
 /* ---------- textures ---------- */
 
@@ -99,17 +113,28 @@ function makeFloorTexture() {
   g.strokeStyle = "rgba(108,126,152,0.85)";
   g.lineWidth = 4;
   for (let i = 0; i <= 2; i++) {
-    g.beginPath(); g.moveTo(i * 128, 0); g.lineTo(i * 128, 256); g.stroke();
-    g.beginPath(); g.moveTo(0, i * 128); g.lineTo(256, i * 128); g.stroke();
+    g.beginPath();
+    g.moveTo(i * 128, 0);
+    g.lineTo(i * 128, 256);
+    g.stroke();
+    g.beginPath();
+    g.moveTo(0, i * 128);
+    g.lineTo(256, i * 128);
+    g.stroke();
   }
   /* fine speckle so it is not plastic-flat */
   for (let i = 0; i < 900; i++) {
-    const x = Math.random() * 256, y = Math.random() * 256;
+    const x = Math.random() * 256,
+      y = Math.random() * 256;
     const r = 1 + Math.random() * 3;
     g.fillStyle = "rgba(120,140,170," + (Math.random() * 0.16).toFixed(3) + ")";
-    g.beginPath(); g.arc(x, y, r, 0, 6.284); g.fill();
+    g.beginPath();
+    g.arc(x, y, r, 0, 6.284);
+    g.fill();
     g.fillStyle = "rgba(255,255,255," + (Math.random() * 0.18).toFixed(3) + ")";
-    g.beginPath(); g.arc(x + 1, y + 1, r, 0, 6.284); g.fill();
+    g.beginPath();
+    g.arc(x + 1, y + 1, r, 0, 6.284);
+    g.fill();
   }
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -128,13 +153,22 @@ function makeCeilingTexture() {
   g.strokeStyle = "rgba(150,168,192,0.75)";
   g.lineWidth = 3;
   for (let i = 0; i <= 2; i++) {
-    g.beginPath(); g.moveTo(i * 128, 0); g.lineTo(i * 128, 256); g.stroke();
-    g.beginPath(); g.moveTo(0, i * 128); g.lineTo(256, i * 128); g.stroke();
+    g.beginPath();
+    g.moveTo(i * 128, 0);
+    g.lineTo(i * 128, 256);
+    g.stroke();
+    g.beginPath();
+    g.moveTo(0, i * 128);
+    g.lineTo(256, i * 128);
+    g.stroke();
   }
   for (let i = 0; i < 300; i++) {
-    const x = Math.random() * 256, y = Math.random() * 256;
+    const x = Math.random() * 256,
+      y = Math.random() * 256;
     g.fillStyle = "rgba(120,140,170," + (Math.random() * 0.08).toFixed(3) + ")";
-    g.beginPath(); g.arc(x, y, 2 + Math.random() * 5, 0, 6.284); g.fill();
+    g.beginPath();
+    g.arc(x, y, 2 + Math.random() * 5, 0, 6.284);
+    g.fill();
   }
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -145,9 +179,11 @@ function makeCeilingTexture() {
 /** A cheerful wall mural — bold flat geometric art (chevrons, discs, arcs)
  *  on a light ground. Clean and intentional, like real office wall graphics. */
 function makeMuralTexture(seed) {
-  const W = 512, H = 256;
+  const W = 512,
+    H = 256;
   const c = document.createElement("canvas");
-  c.width = W; c.height = H;
+  c.width = W;
+  c.height = H;
   const g = c.getContext("2d");
   const palettes = [
     ["#2f7fe0", "#f2b134", "#e0562f", "#2f9e63", "#7c5cd6"],
@@ -183,10 +219,15 @@ function makeMuralTexture(seed) {
   /* a couple of triangles */
   for (let i = 0; i < 3; i++) {
     g.fillStyle = pal[(i + 4) % pal.length];
-    const x = rnd(i + 31) * W, y = rnd(i + 41) * H, r = 34 + rnd(i + 51) * 40;
+    const x = rnd(i + 31) * W,
+      y = rnd(i + 41) * H,
+      r = 34 + rnd(i + 51) * 40;
     g.beginPath();
-    g.moveTo(x, y - r); g.lineTo(x + r, y + r); g.lineTo(x - r, y + r);
-    g.closePath(); g.fill();
+    g.moveTo(x, y - r);
+    g.lineTo(x + r, y + r);
+    g.lineTo(x - r, y + r);
+    g.closePath();
+    g.fill();
   }
   /* thin outline accents for a hand-made feel */
   g.lineWidth = 5;
@@ -203,27 +244,30 @@ function makeMuralTexture(seed) {
  *  warm ground below, a low sun and a few cloud streaks. Because it is
  *  mapped to the world, the sunset reads correctly whichever way you face. */
 function makeSkyTexture() {
-  const W = 1024, H = 512;
+  const W = 1024,
+    H = 512;
   const c = document.createElement("canvas");
-  c.width = W; c.height = H;
+  c.width = W;
+  c.height = H;
   const g = c.getContext("2d");
 
   /* vertical gradient: top = up (zenith), middle = horizon, bottom = down */
   const grad = g.createLinearGradient(0, 0, 0, H);
-  grad.addColorStop(0.00, "#141d4a");   // zenith, deep indigo
+  grad.addColorStop(0.0, "#141d4a"); // zenith, deep indigo
   grad.addColorStop(0.22, "#2f3f86");
   grad.addColorStop(0.38, "#6b5aa0");
-  grad.addColorStop(0.47, "#b65f8c");   // pink band above the horizon
-  grad.addColorStop(0.52, "#ef8a4e");   // horizon glow
+  grad.addColorStop(0.47, "#b65f8c"); // pink band above the horizon
+  grad.addColorStop(0.52, "#ef8a4e"); // horizon glow
   grad.addColorStop(0.58, "#f6b45c");
   grad.addColorStop(0.66, "#e79a63");
-  grad.addColorStop(0.80, "#7c5a54");   // warm ground haze
-  grad.addColorStop(1.00, "#2c2230");   // nadir
+  grad.addColorStop(0.8, "#7c5a54"); // warm ground haze
+  grad.addColorStop(1.0, "#2c2230"); // nadir
   g.fillStyle = grad;
   g.fillRect(0, 0, W, H);
 
   /* a bright sun sitting on the horizon */
-  const sunX = W * 0.5, sunY = H * 0.53;
+  const sunX = W * 0.5,
+    sunY = H * 0.53;
   const rg = g.createRadialGradient(sunX, sunY, 8, sunX, sunY, 260);
   rg.addColorStop(0, "rgba(255,244,206,1)");
   rg.addColorStop(0.12, "rgba(255,220,150,0.85)");
@@ -233,11 +277,13 @@ function makeSkyTexture() {
   g.fillRect(sunX - 300, sunY - 300, 600, 600);
   /* sun disc */
   g.fillStyle = "rgba(255,248,224,0.95)";
-  g.beginPath(); g.arc(sunX, sunY, 34, 0, 6.284); g.fill();
+  g.beginPath();
+  g.arc(sunX, sunY, 34, 0, 6.284);
+  g.fill();
 
   /* soft cloud streaks near the horizon */
   for (let i = 0; i < 14; i++) {
-    const y = H * (0.30 + Math.random() * 0.22);
+    const y = H * (0.3 + Math.random() * 0.22);
     const w = 120 + Math.random() * 320;
     const h = 6 + Math.random() * 16;
     const x = Math.random() * W;
@@ -268,10 +314,22 @@ function makeOutdoor() {
     g.fillStyle = "#6e6350";
     g.fillRect(0, 0, 256, 256);
     for (let i = 0; i < 400; i++) {
-      g.fillStyle = "rgba(" + (120 + Math.random() * 60 | 0) + "," +
-        (105 + Math.random() * 55 | 0) + "," + (78 + Math.random() * 45 | 0) + ",0.5)";
+      g.fillStyle =
+        "rgba(" +
+        ((120 + Math.random() * 60) | 0) +
+        "," +
+        ((105 + Math.random() * 55) | 0) +
+        "," +
+        ((78 + Math.random() * 45) | 0) +
+        ",0.5)";
       g.beginPath();
-      g.arc(Math.random() * 256, Math.random() * 256, 6 + Math.random() * 22, 0, 6.284);
+      g.arc(
+        Math.random() * 256,
+        Math.random() * 256,
+        6 + Math.random() * 22,
+        0,
+        6.284,
+      );
       g.fill();
     }
     const t = new THREE.CanvasTexture(c);
@@ -282,7 +340,12 @@ function makeOutdoor() {
 
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(620, 620),
-    new THREE.MeshStandardMaterial({ color: 0x7a6c56, map: groundTex, roughness: 1.0, metalness: 0 })
+    new THREE.MeshStandardMaterial({
+      color: 0x7a6c56,
+      map: groundTex,
+      roughness: 1.0,
+      metalness: 0,
+    }),
   );
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.12;
@@ -307,7 +370,11 @@ function makeOutdoor() {
 
 function initGL() {
   try {
-    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+    renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      powerPreference: "high-performance",
+    });
   } catch (e) {
     webglOk = false;
     showFallback();
@@ -329,7 +396,12 @@ function initGL() {
 
   scene = new THREE.Scene();
 
-  camera = new THREE.PerspectiveCamera(42, stage.clientWidth / stage.clientHeight, 0.5, 600);
+  camera = new THREE.PerspectiveCamera(
+    42,
+    stage.clientWidth / stage.clientHeight,
+    0.5,
+    600,
+  );
   camera.position.set(44, 62, 52);
 
   controls = new OrbitControls(camera, renderer.domElement);
@@ -337,7 +409,7 @@ function initGL() {
   controls.dampingFactor = 0.07;
   controls.minDistance = 16;
   controls.maxDistance = 150;
-  controls.maxPolarAngle = Math.PI / 2 - 0.07;   // stay above the floor
+  controls.maxPolarAngle = Math.PI / 2 - 0.07; // stay above the floor
   controls.target.set(0, 1.4, 0);
   controls.autoRotateSpeed = 0.7;
   controls.update();
@@ -379,9 +451,11 @@ function initGL() {
   const slab = new THREE.Mesh(
     new THREE.BoxGeometry(slabW, 0.5, slabD),
     new THREE.MeshStandardMaterial({
-      color: 0xd7dde6, roughness: 0.92, metalness: 0.03,
+      color: 0xd7dde6,
+      roughness: 0.92,
+      metalness: 0.03,
       map: makeFloorTexture(),
-    })
+    }),
   );
   slab.position.y = -0.25;
   slab.receiveShadow = true;
@@ -397,7 +471,11 @@ function initGL() {
   /* thin outline of the building footprint */
   const foot = new THREE.LineSegments(
     new THREE.EdgesGeometry(new THREE.BoxGeometry(70, 0.02, 35)),
-    new THREE.LineBasicMaterial({ color: 0x8a93a1, transparent: true, opacity: 0.8 })
+    new THREE.LineBasicMaterial({
+      color: 0x8a93a1,
+      transparent: true,
+      opacity: 0.8,
+    }),
   );
   foot.position.y = SLAB_TOP + 0.02;
   scene.add(foot);
@@ -410,10 +488,13 @@ function initGL() {
   const ceilSlab = new THREE.Mesh(
     new THREE.BoxGeometry(70 + 2.4, 0.18, 35 + 2.4),
     new THREE.MeshStandardMaterial({
-      color: 0xf2f6fb, roughness: 0.95, metalness: 0.0,
-      emissive: 0xc3d2e6, emissiveIntensity: 0.92,
+      color: 0xf2f6fb,
+      roughness: 0.95,
+      metalness: 0.0,
+      emissive: 0xc3d2e6,
+      emissiveIntensity: 0.92,
       map: makeCeilingTexture(),
-    })
+    }),
   );
   ceilSlab.position.y = TOP + 0.09;
   ceilSlab.receiveShadow = true;
@@ -422,11 +503,18 @@ function initGL() {
   /* recessed luminaires */
   const panelGeo = new THREE.BoxGeometry(2.2, 0.07, 1.05);
   const panelMat = new THREE.MeshStandardMaterial({
-    color: 0xfff6e4, emissive: 0xfff0d2, emissiveIntensity: 1.15,
-    roughness: 0.45, metalness: 0.0,
+    color: 0xfff6e4,
+    emissive: 0xfff0d2,
+    emissiveIntensity: 1.15,
+    roughness: 0.45,
+    metalness: 0.0,
   });
   const trimGeo = new THREE.BoxGeometry(2.5, 0.06, 1.32);
-  const trimMat = new THREE.MeshStandardMaterial({ color: 0xc3ccd8, roughness: 0.6, metalness: 0.1 });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: 0xc3ccd8,
+    roughness: 0.6,
+    metalness: 0.1,
+  });
   for (let ix = -3; ix <= 3; ix++) {
     for (let iz = -1; iz <= 1; iz++) {
       const x = ix * 9.2;
@@ -461,8 +549,9 @@ function initGL() {
 function showFallback() {
   stage.innerHTML =
     '<div class="stage-fallback"><div><b>3D view unavailable</b>' +
-    "This browser could not start WebGL. The floor plan data is still available in the " +
-    "room details panel — pick a floor above.</div></div>";
+    "This browser could not start WebGL, so the interactive 3D walkthrough is unavailable " +
+    "here. The floor tabs above still switch storeys and update the per-floor totals in " +
+    "the stats bar.</div></div>";
 }
 
 /* ---------- geometry builders ---------- */
@@ -476,7 +565,9 @@ function wallSegments(a, b, doors) {
     const half = (d[1] || 1.5) / 2;
     cuts.push([c - half, c + half]);
   });
-  cuts.sort(function (p, q) { return p[0] - q[0]; });
+  cuts.sort(function (p, q) {
+    return p[0] - q[0];
+  });
 
   const out = [];
   let cur = a;
@@ -486,26 +577,38 @@ function wallSegments(a, b, doors) {
     cur = Math.max(cur, c[1]);
   });
   if (cur < b) out.push([cur, b]);
-  return out.filter(function (s) { return s[1] - s[0] > 0.18; });
+  return out.filter(function (s) {
+    return s[1] - s[0] > 0.18;
+  });
 }
 
 /* Build the four perimeter walls of a rect, minus any doorways.
  * doors: { n:[[frac,width]], s:[...], e:[...], w:[...] }
  * Returns the wall AABBs so the walkthrough can collide with them. */
 function buildWalls(group, rect, doors, mat) {
-  const x1 = rect.x1, z1 = rect.z1, x2 = rect.x2, z2 = rect.z2;
-  const w = x2 - x1, d = z2 - z1;
+  const x1 = rect.x1,
+    z1 = rect.z1,
+    x2 = rect.x2,
+    z2 = rect.z2;
+  const w = x2 - x1,
+    d = z2 - z1;
   const hy = PLATE_H + WALL_H / 2;
   const T = WALL_T;
   const colliders = [];
 
   function doorList(side) {
-    return (doors && doors[side] || []).map(function (t) { return [t[0], t[1]]; });
+    return ((doors && doors[side]) || []).map(function (t) {
+      return [t[0], t[1]];
+    });
   }
 
   /* north / south run along x */
-  [["n", z1 + T / 2], ["s", z2 - T / 2]].forEach(function (pair) {
-    const side = pair[0], z = pair[1];
+  [
+    ["n", z1 + T / 2],
+    ["s", z2 - T / 2],
+  ].forEach(function (pair) {
+    const side = pair[0],
+      z = pair[1];
     wallSegments(x1, x2, doorList(side)).forEach(function (s) {
       const len = s[1] - s[0];
       const m = new THREE.Mesh(new THREE.BoxGeometry(len, WALL_H, T), mat);
@@ -514,15 +617,23 @@ function buildWalls(group, rect, doors, mat) {
       m.castShadow = true;
       m.receiveShadow = true;
       group.add(m);
-      if (WALL_COLLISION) colliders.push({
-        x1: s[0], z1: z - T / 2, x2: s[1], z2: z + T / 2,
-      });
+      if (WALL_COLLISION)
+        colliders.push({
+          x1: s[0],
+          z1: z - T / 2,
+          x2: s[1],
+          z2: z + T / 2,
+        });
     });
   });
 
   /* west / east run along z */
-  [["w", x1 + T / 2], ["e", x2 - T / 2]].forEach(function (pair) {
-    const side = pair[0], x = pair[1];
+  [
+    ["w", x1 + T / 2],
+    ["e", x2 - T / 2],
+  ].forEach(function (pair) {
+    const side = pair[0],
+      x = pair[1];
     wallSegments(z1, z2, doorList(side)).forEach(function (s) {
       const len = s[1] - s[0];
       const m = new THREE.Mesh(new THREE.BoxGeometry(T, WALL_H, len), mat);
@@ -531,9 +642,13 @@ function buildWalls(group, rect, doors, mat) {
       m.castShadow = true;
       m.receiveShadow = true;
       group.add(m);
-      if (WALL_COLLISION) colliders.push({
-        x1: x - T / 2, z1: s[0], x2: x + T / 2, z2: s[1],
-      });
+      if (WALL_COLLISION)
+        colliders.push({
+          x1: x - T / 2,
+          z1: s[0],
+          x2: x + T / 2,
+          z2: s[1],
+        });
     });
   });
 
@@ -547,33 +662,46 @@ const ACCENT_MATS = {};
 function accentMat(hex) {
   if (!ACCENT_MATS[hex]) {
     ACCENT_MATS[hex] = new THREE.MeshBasicMaterial({
-      color: hex, transparent: true, opacity: 0.62,
+      color: hex,
+      transparent: true,
+      opacity: 0.62,
     });
   }
   return ACCENT_MATS[hex];
 }
 
 function buildWallAccents(group, rect, doors, color) {
-  const x1 = rect.x1, z1 = rect.z1, x2 = rect.x2, z2 = rect.z2;
+  const x1 = rect.x1,
+    z1 = rect.z1,
+    x2 = rect.x2,
+    z2 = rect.z2;
   const T = WALL_T;
   const y = PLATE_H + WALL_H * 0.72;
   const th = WALL_H * 0.13;
   const mat = accentMat(color);
 
   function doorList(side) {
-    return (doors && doors[side] || []).map(function (t) { return [t[0], t[1]]; });
+    return ((doors && doors[side]) || []).map(function (t) {
+      return [t[0], t[1]];
+    });
   }
   function add(x, y0, z, w, d) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, th, d), mat);
     m.position.set(x, y, z);
     group.add(m);
   }
-  [["n", z1 + T / 2], ["s", z2 - T / 2]].forEach(function (pair) {
+  [
+    ["n", z1 + T / 2],
+    ["s", z2 - T / 2],
+  ].forEach(function (pair) {
     wallSegments(x1, x2, doorList(pair[0])).forEach(function (sg) {
       add((sg[0] + sg[1]) / 2, y, pair[1], sg[1] - sg[0], T + 0.035);
     });
   });
-  [["w", x1 + T / 2], ["e", x2 - T / 2]].forEach(function (pair) {
+  [
+    ["w", x1 + T / 2],
+    ["e", x2 - T / 2],
+  ].forEach(function (pair) {
     wallSegments(z1, z2, doorList(pair[0])).forEach(function (sg) {
       add(pair[1], y, (sg[0] + sg[1]) / 2, T + 0.035, sg[1] - sg[0]);
     });
@@ -588,18 +716,24 @@ function muralTex(seed) {
 
 /** one or two art panels mounted on the longest clear wall */
 function mountMurals(group, rect, doors, seed) {
-  const w = rect.x2 - rect.x1, d = rect.z2 - rect.z1;
+  const w = rect.x2 - rect.x1,
+    d = rect.z2 - rect.z1;
   const alongX = w >= d;
   const span = alongX ? w : d;
   const wall = alongX ? "n" : "w";
 
   /* door intervals along this wall, in wall-length coords (0..span) */
   const wallDoors = (doors && doors[wall]) || [];
-  const busy = wallDoors.map(function (dd) {
-    const frac = dd[0], dw = dd[1] || 3.2;
-    const c = frac * span;                            // door centre along the wall
-    return [c - dw / 2 - 0.6, c + dw / 2 + 0.6];      // generous margin
-  }).sort(function (a, b) { return a[0] - b[0]; });
+  const busy = wallDoors
+    .map(function (dd) {
+      const frac = dd[0],
+        dw = dd[1] || 3.2;
+      const c = frac * span; // door centre along the wall
+      return [c - dw / 2 - 0.6, c + dw / 2 + 0.6]; // generous margin
+    })
+    .sort(function (a, b) {
+      return a[0] - b[0];
+    });
 
   /* free stretches of wall between the doorways */
   const free = [];
@@ -614,28 +748,40 @@ function mountMurals(group, rect, doors, seed) {
   let idx = 0;
   free.forEach(function (seg) {
     const segLen = seg[1] - seg[0];
-    if (segLen < 3.4) return;                        // too small for art
+    if (segLen < 3.4) return; // too small for art
     const panel = Math.min(6.2, segLen * 0.62);
     const mid = (seg[0] + seg[1]) / 2;
     const px = alongX ? rect.x1 + mid : rect.x1 + 0.14;
     const pz = alongX ? rect.z1 + 0.14 : rect.z1 + mid;
 
     const geo = new THREE.BoxGeometry(
-      alongX ? panel : 0.08, 1.35, alongX ? 0.08 : panel
+      alongX ? panel : 0.08,
+      1.35,
+      alongX ? 0.08 : panel,
     );
-    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
-      map: muralTex(seed + idx),
-    }));
+    const m = new THREE.Mesh(
+      geo,
+      new THREE.MeshBasicMaterial({
+        map: muralTex(seed + idx),
+      }),
+    );
     m.position.set(px, 1.72, pz);
     group.add(m);
 
     /* slim frame */
     const f = new THREE.Mesh(
-      new THREE.BoxGeometry(alongX ? panel + 0.12 : 0.05, 1.47, alongX ? 0.05 : panel + 0.12),
-      new THREE.MeshBasicMaterial({ color: 0x2b3646 })
+      new THREE.BoxGeometry(
+        alongX ? panel + 0.12 : 0.05,
+        1.47,
+        alongX ? 0.05 : panel + 0.12,
+      ),
+      new THREE.MeshBasicMaterial({ color: 0x2b3646 }),
     );
-    f.position.set(alongX ? px : px + (wall === "w" ? -0.035 : 0.035), 1.72,
-                   alongX ? pz - 0.035 : pz);
+    f.position.set(
+      alongX ? px : px + (wall === "w" ? -0.035 : 0.035),
+      1.72,
+      alongX ? pz - 0.035 : pz,
+    );
     group.add(f);
     idx++;
   });
@@ -646,8 +792,12 @@ let WALL_MAT = null;
 function wallMat() {
   if (!WALL_MAT) {
     WALL_MAT = new THREE.MeshStandardMaterial({
-      color: 0xf2f5fa, roughness: 0.66, metalness: 0.03,
-      transparent: true, opacity: 0.9, side: THREE.DoubleSide,
+      color: 0xf2f5fa,
+      roughness: 0.66,
+      metalness: 0.03,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
     });
   }
   return WALL_MAT;
@@ -660,31 +810,41 @@ function parseDoors(list, rect) {
   if (!list) return null;
   const out = {};
   list.forEach(function (d) {
-    const side = d[0], atPx = d[1], w = d[2] || 3.2;
-    const isX = (side === "n" || side === "s");
+    const side = d[0],
+      atPx = d[1],
+      w = d[2] || 3.2;
+    const isX = side === "n" || side === "s";
     const c = isX ? wx(atPx) : wz(atPx);
     const a = isX ? rect.x1 : rect.z1;
     const b = isX ? rect.x2 : rect.z2;
-    const frac = (b === a) ? 0.5 : (c - a) / (b - a);
+    const frac = b === a ? 0.5 : (c - a) / (b - a);
     (out[side] = out[side] || []).push([frac, w]);
   });
   return out;
 }
 
 function makeRoom(room) {
-  const x1 = wx(room.x[0]), z1 = wz(room.x[1]);
-  const x2 = wx(room.x[2]), z2 = wz(room.x[3]);
-  const w = x2 - x1, d = z2 - z1;
-  const cx = (x1 + x2) / 2, cz = (z1 + z2) / 2;
+  const x1 = wx(room.x[0]),
+    z1 = wz(room.x[1]);
+  const x2 = wx(room.x[2]),
+    z2 = wz(room.x[3]);
+  const w = x2 - x1,
+    d = z2 - z1;
+  const cx = (x1 + x2) / 2,
+    cz = (z1 + z2) / 2;
   const color = new THREE.Color(TYPE_META[room.type].color);
 
   const group = new THREE.Group();
 
   /* floor plate — the coloured room area */
   const plateMat = new THREE.MeshStandardMaterial({
-    color: color, roughness: 0.62, metalness: 0.05,
-    transparent: true, opacity: 0.9,
-    emissive: color, emissiveIntensity: 0.0,
+    color: color,
+    roughness: 0.62,
+    metalness: 0.05,
+    transparent: true,
+    opacity: 0.9,
+    emissive: color,
+    emissiveIntensity: 0.0,
     map: getFloorTexture(),
   });
   const plate = new THREE.Mesh(new THREE.BoxGeometry(w, PLATE_H, d), plateMat);
@@ -696,15 +856,22 @@ function makeRoom(room) {
   /* crisp outline on the plate edge */
   const edges = new THREE.LineSegments(
     new THREE.EdgesGeometry(new THREE.BoxGeometry(w, PLATE_H, d)),
-    new THREE.LineBasicMaterial({ color: color, transparent: true, opacity: 0.7 })
+    new THREE.LineBasicMaterial({
+      color: color,
+      transparent: true,
+      opacity: 0.7,
+    }),
   );
   edges.position.copy(plate.position);
   group.add(edges);
 
   /* translucent room volume — the "glass" mass */
   const volMat = new THREE.MeshBasicMaterial({
-    color: color, transparent: true, opacity: 0.07,
-    depthWrite: false, side: THREE.DoubleSide
+    color: color,
+    transparent: true,
+    opacity: 0.07,
+    depthWrite: false,
+    side: THREE.DoubleSide,
   });
   const volume = new THREE.Mesh(new THREE.BoxGeometry(w, WALL_H, d), volMat);
   volume.position.set(cx, PLATE_H + WALL_H / 2, cz);
@@ -719,7 +886,12 @@ function makeRoom(room) {
   /* cheer the place up: a coloured band along the walls plus art */
   const accentHex = TYPE_META[room.type].color;
   buildWallAccents(group, worldRect, parsedDoors, accentHex);
-  mountMurals(group, worldRect, parsedDoors, Math.abs(room.id.length * 7 + room.x[0]) % 3);
+  mountMurals(
+    group,
+    worldRect,
+    parsedDoors,
+    Math.abs(room.id.length * 7 + room.x[0]) % 3,
+  );
 
   /* HTML label — omitted for secondary compartments that share a name */
   const label = document.createElement("div");
@@ -728,12 +900,20 @@ function makeRoom(room) {
   labelsEl.appendChild(label);
 
   return {
-    room: room, group: group, plate: plate, volume: volume, edges: edges,
-    label: label, color: color, hideLabel: !!room.noLabel,
+    room: room,
+    group: group,
+    plate: plate,
+    volume: volume,
+    edges: edges,
+    label: label,
+    color: color,
+    hideLabel: !!room.noLabel,
     center: new THREE.Vector3(cx, LABEL_Y, cz),
     rect: { x1: x1, z1: z1, x2: x2, z2: z2 },
     wallColliders: wallCols,
-    basePlateOpacity: 0.92, baseVolOpacity: 0.07, baseEdgeOpacity: 0.7
+    basePlateOpacity: 0.92,
+    baseVolOpacity: 0.07,
+    baseEdgeOpacity: 0.7,
   };
 }
 
@@ -747,18 +927,25 @@ function placeInfra(group, floor) {
     /* stair cores hold no network kit */
     if (r.furn && r.furn.kind === "stair") return;
 
-    const rect = { x1: wx(r.x[0]), z1: wz(r.x[1]), x2: wx(r.x[2]), z2: wz(r.x[3]) };
-    const w = rect.x2 - rect.x1, d = rect.z2 - rect.z1;
+    const rect = {
+      x1: wx(r.x[0]),
+      z1: wz(r.x[1]),
+      x2: wx(r.x[2]),
+      z2: wz(r.x[3]),
+    };
+    const w = rect.x2 - rect.x1,
+      d = rect.z2 - rect.z1;
     const area = w * d;
-    if (area < 22) return;                        // skip cupboards
-    const cx = (rect.x1 + rect.x2) / 2, cz = (rect.z1 + rect.z2) / 2;
+    if (area < 22) return; // skip cupboards
+    const cx = (rect.x1 + rect.x2) / 2,
+      cz = (rect.z1 + rect.z2) / 2;
 
     /* access point on the north wall (and a second on the south if large) */
-    accessPoint(ib, cx, 2.38, rect.z1 + 0.22, 0);                    // face +z into room
+    accessPoint(ib, cx, 2.38, rect.z1 + 0.22, 0); // face +z into room
     if (area > 90) accessPoint(ib, cx, 2.38, rect.z2 - 0.22, Math.PI);
 
     /* CCTV on the east wall, aimed west across the room (and west wall if large) */
-    cctvCam(ib, rect.x2 - 0.05, 2.45, cz, Math.PI / 2);             // east wall, aim west
+    cctvCam(ib, rect.x2 - 0.05, 2.45, cz, Math.PI / 2); // east wall, aim west
     if (area > 90) cctvCam(ib, rect.x1 + 0.05, 2.45, cz, -Math.PI / 2);
   });
 
@@ -774,7 +961,10 @@ function buildFloor(floor) {
       if (o.material) {
         // furniture reuses a shared material cache — never dispose those
         if (o.userData.keepMat) return;
-        if (Array.isArray(o.material)) o.material.forEach(function (m) { m.dispose(); });
+        if (Array.isArray(o.material))
+          o.material.forEach(function (m) {
+            m.dispose();
+          });
         else o.material.dispose();
       }
     });
@@ -790,8 +980,10 @@ function buildFloor(floor) {
   /* keep-out zones: stair cores, in world space */
   const keep = (floor.cores || []).map(function (c) {
     return {
-      x1: wx(c.x[0]), z1: wz(c.x[1]),
-      x2: wx(c.x[2]), z2: wz(c.x[3]),
+      x1: wx(c.x[0]),
+      z1: wz(c.x[1]),
+      x2: wx(c.x[2]),
+      z2: wz(c.x[3]),
     };
   });
 
@@ -805,13 +997,37 @@ function buildFloor(floor) {
      small keep-out box before laying the room out */
   function doorZones(room, rect) {
     return (room.doors || []).map(function (d) {
-      const side = d[0], at = d[1];
+      const side = d[0],
+        at = d[1];
       const half = (d[2] || 3.2) / 2 + 0.6;
       const deep = 1.3;
-      if (side === "n") return { x1: wx(at) - half, z1: rect.z1 - deep, x2: wx(at) + half, z2: rect.z1 + deep };
-      if (side === "s") return { x1: wx(at) - half, z1: rect.z2 - deep, x2: wx(at) + half, z2: rect.z2 + deep };
-      if (side === "w") return { x1: rect.x1 - deep, z1: wz(at) - half, x2: rect.x1 + deep, z2: wz(at) + half };
-      return { x1: rect.x2 - deep, z1: wz(at) - half, x2: rect.x2 + deep, z2: wz(at) + half };
+      if (side === "n")
+        return {
+          x1: wx(at) - half,
+          z1: rect.z1 - deep,
+          x2: wx(at) + half,
+          z2: rect.z1 + deep,
+        };
+      if (side === "s")
+        return {
+          x1: wx(at) - half,
+          z1: rect.z2 - deep,
+          x2: wx(at) + half,
+          z2: rect.z2 + deep,
+        };
+      if (side === "w")
+        return {
+          x1: rect.x1 - deep,
+          z1: wz(at) - half,
+          x2: rect.x1 + deep,
+          z2: wz(at) + half,
+        };
+      return {
+        x1: rect.x2 - deep,
+        z1: wz(at) - half,
+        x2: rect.x2 + deep,
+        z2: wz(at) + half,
+      };
     });
   }
 
@@ -825,8 +1041,10 @@ function buildFloor(floor) {
 
     /* furniture inside the room, avoiding the stair cores and doors */
     const rect = {
-      x1: wx(room.x[0]), z1: wz(room.x[1]),
-      x2: wx(room.x[2]), z2: wz(room.x[3]),
+      x1: wx(room.x[0]),
+      z1: wz(room.x[1]),
+      x2: wx(room.x[2]),
+      z2: wz(room.x[3]),
     };
     const fb = createBuilder();
     furnishRoom(fb, room, rect, keep.concat(doorZones(room, rect)));
@@ -836,7 +1054,13 @@ function buildFloor(floor) {
     /* a room that *is* a stair core still needs a storey trigger */
     if (room.furn && room.furn.kind === "stair") {
       const L = stairLayout(rect);
-      stairTriggers.push({ id: room.id, coreKey: room.coreKey || room.id, up: L.top, down: L.bottom, mid: L.mid });
+      stairTriggers.push({
+        id: room.id,
+        coreKey: room.coreKey || room.id,
+        up: L.top,
+        down: L.bottom,
+        mid: L.mid,
+      });
       stairSurfaces.push(L);
     }
   });
@@ -844,11 +1068,16 @@ function buildFloor(floor) {
   /* stair cores: their own enclosure walls with a doorway, plus flight */
   (floor.cores || []).forEach(function (c) {
     const rect = {
-      x1: wx(c.x[0]), z1: wz(c.x[1]),
-      x2: wx(c.x[2]), z2: wz(c.x[3]),
+      x1: wx(c.x[0]),
+      z1: wz(c.x[1]),
+      x2: wx(c.x[2]),
+      z2: wz(c.x[3]),
     };
     const coreGroup = new THREE.Group();
-    colliders.push.apply(colliders, buildWalls(coreGroup, rect, parseDoors(c.doors, rect), wallMat()));
+    colliders.push.apply(
+      colliders,
+      buildWalls(coreGroup, rect, parseDoors(c.doors, rect), wallMat()),
+    );
 
     /* the flight is walked *on*, not into — so it registers no colliders */
     const sb = createBuilder({ collide: false });
@@ -858,7 +1087,13 @@ function buildFloor(floor) {
 
     /* the two points of the flight where a walker changes storey */
     const L = stairLayout(rect);
-    stairTriggers.push({ id: c.id, coreKey: c.coreKey || c.id, up: L.top, down: L.bottom, mid: L.mid });
+    stairTriggers.push({
+      id: c.id,
+      coreKey: c.coreKey || c.id,
+      up: L.top,
+      down: L.bottom,
+      mid: L.mid,
+    });
     stairSurfaces.push(L);
   });
 
@@ -874,7 +1109,9 @@ function buildFloor(floor) {
     walk.stairSurfaces = stairSurfaces;
     /* translucent volumes are an orbit-view aid only */
     if (mode === "walk") {
-      Object.keys(roomObjs).forEach(function (k) { roomObjs[k].volume.visible = false; });
+      Object.keys(roomObjs).forEach(function (k) {
+        roomObjs[k].volume.visible = false;
+      });
     }
   }
 
@@ -892,7 +1129,11 @@ function applyHighlight() {
 
     o.plate.material.opacity = isActive ? 1 : isHover ? 1 : o.basePlateOpacity;
     o.plate.material.emissiveIntensity = isActive ? 0.55 : isHover ? 0.3 : 0;
-    o.volume.material.opacity = isActive ? 0.42 : isHover ? 0.26 : o.baseVolOpacity;
+    o.volume.material.opacity = isActive
+      ? 0.42
+      : isHover
+        ? 0.26
+        : o.baseVolOpacity;
     o.edges.material.opacity = isActive ? 1 : isHover ? 1 : o.baseEdgeOpacity;
 
     o.label.classList.toggle("active", isActive);
@@ -913,10 +1154,15 @@ function pickAt(clientX, clientY) {
 
 /* ---------- pointer handling ---------- */
 
-let downX = 0, downY = 0, downT = 0, dragging = false;
+let downX = 0,
+  downY = 0,
+  downT = 0,
+  dragging = false;
 
 stage.addEventListener("pointerdown", function (e) {
-  downX = e.clientX; downY = e.clientY; downT = Date.now();
+  downX = e.clientX;
+  downY = e.clientY;
+  downT = Date.now();
   dragging = false;
   stage.classList.add("dragging");
 });
@@ -924,7 +1170,8 @@ stage.addEventListener("pointerdown", function (e) {
 stage.addEventListener("pointermove", function (e) {
   if (mode === "walk") return;
   if (e.buttons) {
-    if (Math.abs(e.clientX - downX) > 5 || Math.abs(e.clientY - downY) > 5) dragging = true;
+    if (Math.abs(e.clientX - downX) > 5 || Math.abs(e.clientY - downY) > 5)
+      dragging = true;
     return;
   }
   if (!webglOk) return;
@@ -939,6 +1186,7 @@ stage.addEventListener("pointermove", function (e) {
 stage.addEventListener("pointerup", function (e) {
   stage.classList.remove("dragging");
   if (mode === "walk") return;
+  if (!webglOk) return; // no raycaster exists without WebGL (AUD-02)
   if (dragging || Date.now() - downT > 600) return;
   const id = pickAt(e.clientX, e.clientY);
   if (id) selectRoom(id);
@@ -946,7 +1194,10 @@ stage.addEventListener("pointerup", function (e) {
 
 stage.addEventListener("pointerleave", function () {
   stage.classList.remove("dragging", "pointer");
-  if (hoveredId) { hoveredId = null; applyHighlight(); }
+  if (hoveredId) {
+    hoveredId = null;
+    applyHighlight();
+  }
 });
 
 /* ---------- render loop ---------- */
@@ -957,9 +1208,15 @@ function updateLabels() {
   const rect = stage.getBoundingClientRect();
   Object.keys(roomObjs).forEach(function (id) {
     const o = roomObjs[id];
-    if (o.hideLabel) { o.label.style.display = "none"; return; }
+    if (o.hideLabel) {
+      o.label.style.display = "none";
+      return;
+    }
     projV.copy(o.center).project(camera);
-    if (projV.z > 1) { o.label.style.display = "none"; return; }
+    if (projV.z > 1) {
+      o.label.style.display = "none";
+      return;
+    }
     const x = (projV.x * 0.5 + 0.5) * rect.width;
     const y = (-projV.y * 0.5 + 0.5) * rect.height;
     if (x < -80 || x > rect.width + 80 || y < -30 || y > rect.height + 30) {
@@ -974,16 +1231,20 @@ function updateLabels() {
 
 let lastT = performance.now();
 let walkRoomId = null;
-let storeyLock = 0;            // blocks instant bounce after a transition
+let storeyLock = 0; // blocks instant bounce after a transition
 
 /* which room is the walker standing in? */
 function updateWalkRoom() {
   if (!walk || !walk.roomRects) return;
-  const x = camera.position.x, z = camera.position.z;
+  const x = camera.position.x,
+    z = camera.position.z;
   let found = null;
   for (let i = 0; i < walk.roomRects.length; i++) {
     const r = walk.roomRects[i].rect;
-    if (x >= r.x1 && x <= r.x2 && z >= r.z1 && z <= r.z2) { found = walk.roomRects[i].id; break; }
+    if (x >= r.x1 && x <= r.x2 && z >= r.z1 && z <= r.z2) {
+      found = walk.roomRects[i].id;
+      break;
+    }
   }
   if (found && found !== walkRoomId) {
     walkRoomId = found;
@@ -993,22 +1254,27 @@ function updateWalkRoom() {
 
 /** move one storey up (+1) or down (-1) using the stairs */
 function changeStorey(delta) {
-  const i = FLOORS.findIndex(function (f) { return f.id === currentFloor.id; });
+  const i = FLOORS.findIndex(function (f) {
+    return f.id === currentFloor.id;
+  });
   const n = i + delta;
   if (n < 0 || n >= FLOORS.length) return false;
 
   /* remember which stair core we used, so we land on the same one */
-  const used = promptCore ? (promptCore.coreKey || promptCore.id) : null;
+  const used = promptCore ? promptCore.coreKey || promptCore.id : null;
   selectFloor(FLOORS[n].id);
 
   /* land at the head of the flight when climbing, at its foot when
      descending — never stranded on the half-landing */
-  const trig = (walk.stairTriggers || []).find(function (t) { return (t.coreKey || t.id) === used; });
+  const trig = (walk.stairTriggers || []).find(function (t) {
+    return (t.coreKey || t.id) === used;
+  });
   const target = trig ? (delta > 0 ? trig.up : trig.down) : null;
   walk.spawn(
     target ? target.x : camera.position.x,
     target ? target.z : camera.position.z,
-    walk.yaw, walk.pitch
+    walk.yaw,
+    walk.pitch,
   );
 
   promptCore = null;
@@ -1026,23 +1292,38 @@ function checkStairTriggers() {
     hideStairPrompt();
     return;
   }
-  const x = camera.position.x, z = camera.position.z;
+  const x = camera.position.x,
+    z = camera.position.z;
   const R = 1.6;
-  let hit = null, dir = 0;
+  let hit = null,
+    dir = 0;
 
   for (let i = 0; i < walk.stairTriggers.length; i++) {
     const t = walk.stairTriggers[i];
-    if (Math.hypot(x - t.up.x, z - t.up.z) < R) { hit = t; dir = 1; break; }
-    if (Math.hypot(x - t.down.x, z - t.down.z) < R) { hit = t; dir = -1; break; }
+    if (Math.hypot(x - t.up.x, z - t.up.z) < R) {
+      hit = t;
+      dir = 1;
+      break;
+    }
+    if (Math.hypot(x - t.down.x, z - t.down.z) < R) {
+      hit = t;
+      dir = -1;
+      break;
+    }
   }
 
   /* only reopen when the walker enters a *different* zone — otherwise
      No would just get re-asked on the very next frame */
-  const key = hit ? (hit.coreKey || hit.id) + (dir > 0 ? ":up" : ":down") : null;
+  const key = hit
+    ? (hit.coreKey || hit.id) + (dir > 0 ? ":up" : ":down")
+    : null;
   if (key === promptKey) return;
   promptKey = key;
 
-  if (!hit) { hideStairPrompt(); return; }
+  if (!hit) {
+    hideStairPrompt();
+    return;
+  }
   showStairPrompt(hit, dir);
 }
 
@@ -1052,40 +1333,101 @@ const stairPromptEl = document.getElementById("stairPrompt");
 const stairQuestionEl = document.getElementById("stairQuestion");
 let promptCore = null;
 let promptKey = null;
+let promptPrevFocus = null; // where focus was before the dialog opened
+stairPromptEl.inert = true; // hidden dialog stays out of the tab order (AUD-05)
 
 function floorLabel(delta) {
-  const i = FLOORS.findIndex(function (f) { return f.id === currentFloor.id; });
+  const i = FLOORS.findIndex(function (f) {
+    return f.id === currentFloor.id;
+  });
   const n = i + delta;
-  return (n >= 0 && n < FLOORS.length) ? FLOORS[n].label : null;
+  return n >= 0 && n < FLOORS.length ? FLOORS[n].label : null;
 }
 
 function showStairPrompt(core, dir) {
-  const up = floorLabel(1), down = floorLabel(-1);
+  const up = floorLabel(1),
+    down = floorLabel(-1);
   const askUp = dir > 0;
   promptCore = core;
   stairQuestionEl.textContent = askUp ? "Want to go up?" : "Want to go down?";
-  stairPromptEl.querySelector("#stairYes").textContent =
-    askUp ? (up ? "Yes — go up to " + up : "Already at the top") : (down ? "Yes — go down to " + down : "Already at the ground floor");
+  stairPromptEl.querySelector("#stairYes").textContent = askUp
+    ? up
+      ? "Yes — go up to " + up
+      : "Already at the top"
+    : down
+      ? "Yes — go down to " + down
+      : "Already at the ground floor";
   stairPromptEl.querySelector("#stairYes").disabled = !(askUp ? up : down);
 
   const other = stairPromptEl.querySelector("#stairOther");
-  if (askUp && down) { other.style.display = ""; other.textContent = "Go down to " + down; other.dataset.dir = "-1"; }
-  else if (!askUp && up) { other.style.display = ""; other.textContent = "Go up to " + up; other.dataset.dir = "1"; }
-  else other.style.display = "none";
+  if (askUp && down) {
+    other.style.display = "";
+    other.textContent = "Go down to " + down;
+    other.dataset.dir = "-1";
+  } else if (!askUp && up) {
+    other.style.display = "";
+    other.textContent = "Go up to " + up;
+    other.dataset.dir = "1";
+  } else other.style.display = "none";
 
   stairPromptEl.classList.add("show");
-  if (walk) walk.frozen = true;      // the dialog owns the arrow keys
+  stairPromptEl.inert = false;
+  /* give the dialog a focus point: the first answerable button, so the
+     keyboard lands on the primary action (AUD-05) */
+  promptPrevFocus = document.activeElement;
+  const focusBtn = Array.prototype.find.call(
+    stairPromptEl.querySelectorAll(".stair-btn"),
+    function (b) {
+      return !b.disabled && b.style.display !== "none";
+    },
+  );
+  if (focusBtn) focusBtn.focus();
+  if (walk) walk.frozen = true; // the dialog owns the arrow keys
 }
 
 function hideStairPrompt() {
   promptCore = null;
-  if (stairPromptEl) stairPromptEl.classList.remove("show");
+  if (stairPromptEl) {
+    stairPromptEl.classList.remove("show");
+    stairPromptEl.inert = true;
+    /* hand focus back to where it was before the dialog opened */
+    if (promptPrevFocus && document.contains(promptPrevFocus)) {
+      promptPrevFocus.focus();
+    } else if (
+      document.activeElement &&
+      stairPromptEl.contains(document.activeElement)
+    ) {
+      document.activeElement.blur();
+    }
+    promptPrevFocus = null;
+  }
   if (walk) walk.frozen = false;
 }
 
 /* while the dialog is up the arrows answer it instead of walking */
 window.addEventListener("keydown", function (e) {
   if (!stairPromptEl || !stairPromptEl.classList.contains("show")) return;
+  if (e.key === "Tab") {
+    /* keep Tab inside the open dialog (AUD-05) */
+    const btns = Array.prototype.filter.call(
+      stairPromptEl.querySelectorAll(".stair-btn"),
+      function (b) {
+        return !b.disabled && b.style.display !== "none";
+      },
+    );
+    if (btns.length) {
+      const first = btns[0],
+        last = btns[btns.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+    return;
+  }
   /* the arrows pick a DIRECTION, not a button — up always goes up */
   if (e.key === "ArrowUp") {
     e.preventDefault();
@@ -1098,6 +1440,14 @@ window.addEventListener("keydown", function (e) {
     document.getElementById("stairYes").click();
   } else if (e.key === "Escape" || e.key === "ArrowLeft") {
     e.preventDefault();
+    if (e.key === "Escape") {
+      /* Escape must close ONLY the prompt, not walk mode. This handler is
+       * registered before the walk-exit handler (window keydowns fire in
+       * registration order), and by the time that handler runs the prompt
+       * is already dismissed here — a "show"-class guard over there would
+       * see nothing. Stopping propagation is the reliable guard (AUD-01). */
+      e.stopImmediatePropagation();
+    }
     document.getElementById("stairNo").click();
   }
 });
@@ -1122,7 +1472,8 @@ function animate() {
 
   if (mode === "walk") {
     walk.update(dt);
-    if (walkLight) walkLight.position.set(camera.position.x, TOP - 0.35, camera.position.z);
+    if (walkLight)
+      walkLight.position.set(camera.position.x, TOP - 0.35, camera.position.z);
     if (storeyLock > 0) storeyLock -= dt;
     updateWalkRoom();
     checkStairTriggers();
@@ -1143,7 +1494,8 @@ function animate() {
 
 function onResize() {
   if (!webglOk) return;
-  const w = stage.clientWidth, h = stage.clientHeight;
+  const w = stage.clientWidth,
+    h = stage.clientHeight;
   if (!w || !h) return;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
@@ -1160,14 +1512,21 @@ function renderTabs() {
     const b = document.createElement("button");
     b.className = "floor-tab";
     b.setAttribute("role", "tab");
-    b.setAttribute("aria-selected", f.id === currentFloor.id ? "true" : "false");
+    b.setAttribute(
+      "aria-selected",
+      f.id === currentFloor.id ? "true" : "false",
+    );
     b.dataset.floor = f.id;
     b.innerHTML = '<span class="num">' + f.short + "</span>" + f.label;
-    b.addEventListener("click", function () { selectFloor(f.id); });
+    b.addEventListener("click", function () {
+      selectFloor(f.id);
+    });
     b.addEventListener("keydown", function (e) {
       if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
         e.preventDefault();
-        const n = (i + (e.key === "ArrowRight" ? 1 : FLOORS.length - 1)) % FLOORS.length;
+        const n =
+          (i + (e.key === "ArrowRight" ? 1 : FLOORS.length - 1)) %
+          FLOORS.length;
         selectFloor(FLOORS[n].id);
         floorTabsEl.children[n].focus();
       }
@@ -1184,24 +1543,44 @@ function renderStats() {
     { k: "IP CCTV", v: s.cctv, cls: "" },
     { k: "Lab / staff PCs", v: s.pcs, cls: "gold" },
     { k: "Distribution", v: s.closet, cls: "accent" },
-    { k: "Floor area", v: s.area, cls: "" }
+    { k: "Floor area", v: s.area, cls: "" },
   ];
-  statsBarEl.innerHTML = items.map(function (it) {
-    return '<div class="stat ' + it.cls + '"><div class="k">' + it.k +
-      '</div><div class="v">' + it.v + "</div></div>";
-  }).join("");
+  statsBarEl.innerHTML = items
+    .map(function (it) {
+      return (
+        '<div class="stat ' +
+        it.cls +
+        '"><div class="k">' +
+        it.k +
+        '</div><div class="v">' +
+        it.v +
+        "</div></div>"
+      );
+    })
+    .join("");
 }
 
 function renderLegend() {
-  legendEl.innerHTML = Object.keys(TYPE_META).map(function (k) {
-    const m = TYPE_META[k];
-    return '<span class="legend-item"><span class="legend-swatch" style="background:' +
-      m.color + '33;border-color:' + m.color + '"></span>' + m.label + "</span>";
-  }).join("");
+  legendEl.innerHTML = Object.keys(TYPE_META)
+    .map(function (k) {
+      const m = TYPE_META[k];
+      return (
+        '<span class="legend-item"><span class="legend-swatch" style="background:' +
+        m.color +
+        "33;border-color:" +
+        m.color +
+        '"></span>' +
+        m.label +
+        "</span>"
+      );
+    })
+    .join("");
 }
 
 function selectFloor(id) {
-  const f = FLOORS.find(function (x) { return x.id === id; });
+  const f = FLOORS.find(function (x) {
+    return x.id === id;
+  });
   if (!f || f === currentFloor) return;
   currentFloor = f;
   Array.prototype.forEach.call(floorTabsEl.children, function (b) {
@@ -1223,11 +1602,15 @@ function selectFloor(id) {
 /* ---------- room side panel ---------- */
 
 function selectRoom(id, opts) {
-  let room = currentFloor.rooms.find(function (r) { return r.id === id; });
+  let room = currentFloor.rooms.find(function (r) {
+    return r.id === id;
+  });
   if (!room) return;
   /* secondary compartments report as their parent room */
   if (room.alias) {
-    const parent = currentFloor.rooms.find(function (r) { return r.id === room.alias; });
+    const parent = currentFloor.rooms.find(function (r) {
+      return r.id === room.alias;
+    });
     if (parent) room = parent;
   }
   activeId = id;
@@ -1236,28 +1619,54 @@ function selectRoom(id, opts) {
   const meta = TYPE_META[room.type];
   const metric = function (k, v) {
     const na = v === 0 || v == null;
-    return '<div class="metric"><div class="k">' + k +
-      '</div><div class="v' + (na ? " na" : "") + '">' + (na ? "—" : v) + "</div></div>";
+    return (
+      '<div class="metric"><div class="k">' +
+      k +
+      '</div><div class="v' +
+      (na ? " na" : "") +
+      '">' +
+      (na ? "—" : v) +
+      "</div></div>"
+    );
   };
 
   panelBody.innerHTML =
-    '<span class="room-type" style="color:' + meta.color + ';border-color:' + meta.color + '66">' +
-      '<span class="dot" style="background:' + meta.color + '"></span>' + meta.label +
+    '<span class="room-type" style="color:' +
+    meta.color +
+    ";border-color:" +
+    meta.color +
+    '66">' +
+    '<span class="dot" style="background:' +
+    meta.color +
+    '"></span>' +
+    meta.label +
     "</span>" +
-    '<h3 class="room-name">' + room.name + "</h3>" +
-    '<div class="room-floor">' + currentFloor.label + " · Blok Mawar</div>" +
-    '<p class="room-desc">' + room.desc + "</p>" +
+    '<h3 class="room-name">' +
+    room.name +
+    "</h3>" +
+    '<div class="room-floor">' +
+    currentFloor.label +
+    " · Blok Mawar</div>" +
+    '<p class="room-desc">' +
+    room.desc +
+    "</p>" +
     '<div class="metric-grid">' +
-      metric("Workstations", room.pcs) +
-      metric("Wired drops", room.drops) +
-      metric("Wi-Fi APs", room.ap) +
-      metric("IP CCTV", room.cctv) +
+    metric("Workstations", room.pcs) +
+    metric("Wired drops", room.drops) +
+    metric("Wi-Fi APs", room.ap) +
+    metric("IP CCTV", room.cctv) +
     "</div>" +
     '<div class="spec-list">' +
-      '<div class="spec"><span class="k">VLAN</span><span class="v mono gold">' + room.vlan + "</span></div>" +
-      '<div class="spec"><span class="k">Segment</span><span class="v">' + room.vlanName + "</span></div>" +
-      '<div class="spec"><span class="k">Closet</span><span class="v mono">' + room.closet + "</span></div>" +
-      '<div class="spec"><span class="k">Uplink</span><span class="v">10G/25G OM4 riser → MDF</span></div>' +
+    '<div class="spec"><span class="k">VLAN</span><span class="v mono gold">' +
+    room.vlan +
+    "</span></div>" +
+    '<div class="spec"><span class="k">Segment</span><span class="v">' +
+    room.vlanName +
+    "</span></div>" +
+    '<div class="spec"><span class="k">Closet</span><span class="v mono">' +
+    room.closet +
+    "</span></div>" +
+    '<div class="spec"><span class="k">Uplink</span><span class="v">10G/25G OM4 riser → MDF</span></div>' +
     "</div>";
 
   if (!(opts && opts.noOpen)) sidePanel.classList.add("open");
@@ -1286,11 +1695,15 @@ const hintEl = document.getElementById("toolbarHint");
  *  so the furniture is in view rather than a blank wall */
 function pickSpawn() {
   const rects = (walk && walk.roomRects) || [];
-  let best = null, bestArea = 0;
+  let best = null,
+    bestArea = 0;
   rects.forEach(function (rr) {
     const r = rr.rect;
     const a = (r.x2 - r.x1) * (r.z2 - r.z1);
-    if (a > bestArea) { bestArea = a; best = r; }
+    if (a > bestArea) {
+      bestArea = a;
+      best = r;
+    }
   });
   if (!best) return { x: 0, z: 0 };
 
@@ -1300,7 +1713,10 @@ function pickSpawn() {
 
   /* preference order: just south of centre (looking north across the
      room), then the centre, then a ring around it */
-  const cands = [[cx, cz + d * 0.22], [cx, cz]];
+  const cands = [
+    [cx, cz + d * 0.22],
+    [cx, cz],
+  ];
   for (let i = -1; i <= 1; i++) {
     for (let j = -1; j <= 1; j++) {
       if (i === 0 && j === 0) continue;
@@ -1309,9 +1725,11 @@ function pickSpawn() {
   }
 
   for (let n = 0; n < cands.length; n++) {
-    const px = cands[n][0], pz = cands[n][1];
+    const px = cands[n][0],
+      pz = cands[n][1];
     const s = walk._resolve(px, pz);
-    if (Math.abs(s[0] - px) < 0.02 && Math.abs(s[1] - pz) < 0.02) return { x: px, z: pz };
+    if (Math.abs(s[0] - px) < 0.02 && Math.abs(s[1] - pz) < 0.02)
+      return { x: px, z: pz };
   }
   return { x: cx, z: cz };
 }
@@ -1337,7 +1755,9 @@ function setMode(next) {
 
     /* the translucent room volumes are an orbit-view aid — from inside
        they just wash the whole view with tint */
-    Object.keys(roomObjs).forEach(function (k) { roomObjs[k].volume.visible = false; });
+    Object.keys(roomObjs).forEach(function (k) {
+      roomObjs[k].volume.visible = false;
+    });
 
     const p = pickSpawn();
     walk.spawn(p.x, p.z, 0, -0.16);
@@ -1354,7 +1774,9 @@ function setMode(next) {
     walkRoomId = null;
     hideStairPrompt();
 
-    Object.keys(roomObjs).forEach(function (k) { roomObjs[k].volume.visible = true; });
+    Object.keys(roomObjs).forEach(function (k) {
+      roomObjs[k].volume.visible = true;
+    });
 
     camera.rotation.set(0, 0, 0);
     camera.position.set(44, 62, 52);
@@ -1390,7 +1812,10 @@ document.getElementById("zoomIn").addEventListener("click", function () {
 });
 document.getElementById("zoomOut").addEventListener("click", function () {
   if (!webglOk) return;
-  camera.position.sub(controls.target).multiplyScalar(1.18).add(controls.target);
+  camera.position
+    .sub(controls.target)
+    .multiplyScalar(1.18)
+    .add(controls.target);
 });
 document.getElementById("zoomReset").addEventListener("click", function () {
   if (!webglOk) return;
@@ -1444,7 +1869,9 @@ function init() {
       walk: walk,
       scene: scene,
       camera: camera,
-      mode: function () { return mode; },
+      mode: function () {
+        return mode;
+      },
       setMode: setMode,
       selectFloor: selectFloor,
     };
