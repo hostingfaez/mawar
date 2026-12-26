@@ -392,6 +392,10 @@ function initGL() {
   renderer.toneMappingExposure = 1.02;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  /* static scene: render the shadow map once per scene change, not every
+     frame — invalidateShadows() flags those changes (PERF-03) */
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   stageCanvas.appendChild(renderer.domElement);
 
   scene = new THREE.Scene();
@@ -413,6 +417,7 @@ function initGL() {
   controls.target.set(0, 1.4, 0);
   controls.autoRotateSpeed = 0.7;
   controls.update();
+  controls.addEventListener("change", requestRender); // orbit input (PERF-04)
 
   raycaster = new THREE.Raycaster();
 
@@ -688,6 +693,7 @@ function buildWallAccents(group, rect, doors, color) {
   function add(x, y0, z, w, d) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, th, d), mat);
     m.position.set(x, y, z);
+    m.userData.keepMat = true; // shared ACCENT_MATS — never dispose (PERF-05)
     group.add(m);
   }
   [
@@ -712,6 +718,22 @@ const MURAL_TEX = {};
 function muralTex(seed) {
   if (!MURAL_TEX[seed]) MURAL_TEX[seed] = makeMuralTexture(seed);
   return MURAL_TEX[seed];
+}
+
+/* mural materials are shared per seed and never disposed (PERF-05) */
+const MURAL_MATS = {};
+function muralMat(seed) {
+  if (!MURAL_MATS[seed]) {
+    MURAL_MATS[seed] = new THREE.MeshBasicMaterial({ map: muralTex(seed) });
+  }
+  return MURAL_MATS[seed];
+}
+let MURAL_FRAME_MAT = null;
+function muralFrameMat() {
+  if (!MURAL_FRAME_MAT) {
+    MURAL_FRAME_MAT = new THREE.MeshBasicMaterial({ color: 0x2b3646 });
+  }
+  return MURAL_FRAME_MAT;
 }
 
 /** one or two art panels mounted on the longest clear wall */
@@ -759,12 +781,8 @@ function mountMurals(group, rect, doors, seed) {
       1.35,
       alongX ? 0.08 : panel,
     );
-    const m = new THREE.Mesh(
-      geo,
-      new THREE.MeshBasicMaterial({
-        map: muralTex(seed + idx),
-      }),
-    );
+    const m = new THREE.Mesh(geo, muralMat(seed + idx));
+    m.userData.keepMat = true; // cached material — never dispose (PERF-05)
     m.position.set(px, 1.72, pz);
     group.add(m);
 
@@ -775,8 +793,9 @@ function mountMurals(group, rect, doors, seed) {
         1.47,
         alongX ? 0.05 : panel + 0.12,
       ),
-      new THREE.MeshBasicMaterial({ color: 0x2b3646 }),
+      muralFrameMat(),
     );
+    f.userData.keepMat = true;
     f.position.set(
       alongX ? px : px + (wall === "w" ? -0.035 : 0.035),
       1.72,
@@ -787,7 +806,12 @@ function mountMurals(group, rect, doors, seed) {
   });
 }
 
-/* Shared wall material — created once, never disposed. */
+/* Shared wall material — created once, never disposed. Opaque keeps the
+ * walls out of three.js's transparent two-pass path (PERF-02). DoubleSide
+ * is kept for the walkthrough: walls do not collide, so the camera can
+ * cross a 0.14 m wall slab, and a front-side-only box would vanish for the
+ * crossing frames. For closed boxes the extra back faces are depth-occluded
+ * in orbit, so the draw count and the approved look are unchanged. */
 let WALL_MAT = null;
 function wallMat() {
   if (!WALL_MAT) {
@@ -795,8 +819,6 @@ function wallMat() {
       color: 0xf2f5fa,
       roughness: 0.66,
       metalness: 0.03,
-      transparent: true,
-      opacity: 0.9,
       side: THREE.DoubleSide,
     });
   }
@@ -823,6 +845,49 @@ function parseDoors(list, rect) {
   return out;
 }
 
+/* PERF-05: per-room materials live for the whole session (keyed by floor
+ * + room) so switching storeys re-uses them instead of disposing and
+ * recompiling the shader programs. Geometry is still rebuilt each switch;
+ * highlight state is reset here so it never leaks into a rebuild. */
+const ROOM_MATS = {};
+function roomMaterials(room, color) {
+  const key = currentFloor.id + ":" + room.id;
+  let mats = ROOM_MATS[key];
+  if (!mats) {
+    mats = {
+      plate: new THREE.MeshStandardMaterial({
+        color: color,
+        roughness: 0.62,
+        metalness: 0.05,
+        transparent: true,
+        opacity: 0.92,
+        emissive: color,
+        emissiveIntensity: 0.0,
+        map: getFloorTexture(),
+      }),
+      edges: new THREE.LineBasicMaterial({
+        color: color,
+        transparent: true,
+        opacity: 0.7,
+      }),
+      volume: new THREE.MeshBasicMaterial({
+        color: color,
+        transparent: true,
+        opacity: 0.07,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        forceSinglePass: true, // one pass for the "glass" mass (PERF-02)
+      }),
+    };
+    ROOM_MATS[key] = mats;
+  }
+  mats.plate.opacity = 0.92;
+  mats.plate.emissiveIntensity = 0.0;
+  mats.volume.opacity = 0.07;
+  mats.edges.opacity = 0.7;
+  return mats;
+}
+
 function makeRoom(room) {
   const x1 = wx(room.x[0]),
     z1 = wz(room.x[1]);
@@ -836,46 +901,36 @@ function makeRoom(room) {
 
   const group = new THREE.Group();
 
-  /* floor plate — the coloured room area */
-  const plateMat = new THREE.MeshStandardMaterial({
-    color: color,
-    roughness: 0.62,
-    metalness: 0.05,
-    transparent: true,
-    opacity: 0.9,
-    emissive: color,
-    emissiveIntensity: 0.0,
-    map: getFloorTexture(),
-  });
-  const plate = new THREE.Mesh(new THREE.BoxGeometry(w, PLATE_H, d), plateMat);
+  /* floor plate — the coloured room area; the plate/edges/volume
+     materials come from the session cache (PERF-05) */
+  const mats = roomMaterials(room, color);
+  const plate = new THREE.Mesh(
+    new THREE.BoxGeometry(w, PLATE_H, d),
+    mats.plate,
+  );
   plate.position.set(cx, SLAB_TOP + PLATE_H / 2, cz);
   plate.userData.roomId = room.id;
+  plate.userData.keepMat = true;
   plate.receiveShadow = true;
   group.add(plate);
 
   /* crisp outline on the plate edge */
   const edges = new THREE.LineSegments(
     new THREE.EdgesGeometry(new THREE.BoxGeometry(w, PLATE_H, d)),
-    new THREE.LineBasicMaterial({
-      color: color,
-      transparent: true,
-      opacity: 0.7,
-    }),
+    mats.edges,
   );
+  edges.userData.keepMat = true;
   edges.position.copy(plate.position);
   group.add(edges);
 
   /* translucent room volume — the "glass" mass */
-  const volMat = new THREE.MeshBasicMaterial({
-    color: color,
-    transparent: true,
-    opacity: 0.07,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const volume = new THREE.Mesh(new THREE.BoxGeometry(w, WALL_H, d), volMat);
-  volume.position.set(cx, PLATE_H + WALL_H / 2, cz);
+  const volume = new THREE.Mesh(
+    new THREE.BoxGeometry(w, WALL_H, d),
+    mats.volume,
+  );
   volume.userData.roomId = room.id;
+  volume.userData.keepMat = true;
+  volume.position.set(cx, PLATE_H + WALL_H / 2, cz);
   group.add(volume);
 
   /* perimeter walls with doorways cut out */
@@ -1102,6 +1157,11 @@ function buildFloor(floor) {
 
   scene.add(floorGroup);
 
+  /* new scene contents: refresh the frozen shadow map once (PERF-03) and
+     make sure the next frame is drawn (PERF-04) */
+  invalidateShadows();
+  requestRender();
+
   if (walk) {
     walk.setColliders(colliders);
     walk.roomRects = roomRects;
@@ -1139,6 +1199,7 @@ function applyHighlight() {
     o.label.classList.toggle("active", isActive);
     o.label.classList.toggle("hover", isHover);
   });
+  requestRender(); // material state changed — draw it (PERF-04)
 }
 
 /* ---------- picking ---------- */
@@ -1201,6 +1262,35 @@ stage.addEventListener("pointerleave", function () {
 });
 
 /* ---------- render loop ---------- */
+
+/* PERF-04: render only when something actually changed. OrbitControls
+   raises "change" for user input, and its update() returns true while
+   damping or autoRotate are still moving the camera — those frames keep
+   rendering; a settled, idle orbit renders nothing. */
+let needsRender = true;
+function requestRender() {
+  needsRender = true;
+}
+
+/* PERF-03: the shadow map is frozen (autoUpdate off) — re-render it once
+   after anything that changes the scene's casters or receivers. */
+function invalidateShadows() {
+  if (webglOk) renderer.shadowMap.needsUpdate = true;
+}
+
+/* PERF-06: the loading note is removed after the first drawn frame */
+let firstFrameDone = false;
+function showLoading() {
+  const el = document.createElement("div");
+  el.className = "stage-loading";
+  el.id = "stageLoading";
+  el.textContent = "Building 3D view\u2026";
+  stageCanvas.appendChild(el);
+}
+function hideLoading() {
+  const el = document.getElementById("stageLoading");
+  if (el && el.parentNode) el.parentNode.removeChild(el);
+}
 
 const projV = new THREE.Vector3();
 
@@ -1464,7 +1554,7 @@ document.getElementById("stairOther").addEventListener("click", function (e) {
 
 function animate() {
   requestAnimationFrame(animate);
-  if (!webglOk) return;
+  if (!webglOk || document.hidden) return;
 
   const now = performance.now();
   const dt = Math.min((now - lastT) / 1000, 0.1);
@@ -1484,25 +1574,36 @@ function animate() {
       camera.fov = wantFov;
       camera.updateProjectionMatrix();
     }
+    /* walking is continuous: the camera moves every frame */
+    renderer.render(scene, camera);
   } else {
-    controls.update();
-    updateLabels();
+    /* damping and autoRotate report whether they are still moving */
+    if (controls.update()) needsRender = true;
+    if (needsRender) {
+      updateLabels();
+      renderer.render(scene, camera);
+      needsRender = false;
+    }
   }
 
-  renderer.render(scene, camera);
+  if (!firstFrameDone) {
+    firstFrameDone = true;
+    hideLoading();
+  }
 }
 
 function onResize() {
-  if (!webglOk) return;
+  /* camera/renderer do not exist until initGL() — the async first-paint
+     yield (PERF-06) means a resize callback can arrive before them */
+  if (!webglOk || !camera) return;
   const w = stage.clientWidth,
     h = stage.clientHeight;
   if (!w || !h) return;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   renderer.setSize(w, h);
+  requestRender(); // the canvas is stale after a resize (PERF-04)
 }
-window.addEventListener("resize", onResize);
-if (window.ResizeObserver) new ResizeObserver(onResize).observe(stage);
 
 /* ---------- UI: tabs, stats, legend ---------- */
 
@@ -1587,7 +1688,7 @@ function selectFloor(id) {
     b.setAttribute("aria-selected", b.dataset.floor === id ? "true" : "false");
   });
   renderStats();
-  if (!webglOk) return;
+  if (!webglOk || !camera) return;
   buildFloor(f);
 
   /* still walking: drop the walker into the new storey */
@@ -1735,7 +1836,7 @@ function pickSpawn() {
 }
 
 function setMode(next) {
-  if (mode === next || !webglOk) return;
+  if (mode === next || !webglOk || !camera) return;
   const walking = next === "walk";
   mode = next;
 
@@ -1785,6 +1886,11 @@ function setMode(next) {
     controls.update();
   }
 
+  /* scene contents changed (ceiling/sky/volumes) — refresh the frozen
+     shadow map once and draw the new state (PERF-03/04) */
+  invalidateShadows();
+  requestRender();
+
   stage.classList.toggle("walking", walking);
   document.body.classList.toggle("walking", walking);
   walkBtn.textContent = walking ? "Exit walkthrough" : "Walk inside";
@@ -1807,35 +1913,49 @@ window.addEventListener("keydown", function (e) {
 /* ---------- toolbar ---------- */
 
 document.getElementById("zoomIn").addEventListener("click", function () {
-  if (!webglOk) return;
+  if (!webglOk || !camera) return;
   camera.position.lerp(controls.target, 0.16);
+  requestRender();
 });
 document.getElementById("zoomOut").addEventListener("click", function () {
-  if (!webglOk) return;
+  if (!webglOk || !camera) return;
   camera.position
     .sub(controls.target)
     .multiplyScalar(1.18)
     .add(controls.target);
+  requestRender();
 });
 document.getElementById("zoomReset").addEventListener("click", function () {
-  if (!webglOk) return;
+  if (!webglOk || !camera) return;
   camera.position.set(44, 62, 52);
   controls.target.set(0, 1.4, 0);
   controls.update();
+  requestRender();
 });
 const autoBtn = document.getElementById("autoRotate");
 autoBtn.addEventListener("click", function () {
-  if (!webglOk) return;
+  if (!webglOk || !camera) return;
   controls.autoRotate = !controls.autoRotate;
   autoBtn.classList.toggle("on", controls.autoRotate);
+  requestRender();
 });
 
 /* ---------- init ---------- */
 
-function init() {
+async function init() {
   renderTabs();
   renderLegend();
   renderStats();
+  showLoading();
+
+  /* let the browser paint the header/tabs/stats shell before the WebGL
+     build blocks the main thread (PERF-06, pairs with removing the
+     render-blocking font CSS) */
+  await new Promise(function (r) {
+    requestAnimationFrame(function () {
+      setTimeout(r, 0);
+    });
+  });
 
   if (initGL()) {
     walk = new WalkController(camera, renderer.domElement, {
@@ -1863,18 +1983,26 @@ function init() {
     buildFloor(currentFloor);
     animate();
 
+    /* resize handling needs the renderer — active only after GL init */
+    window.addEventListener("resize", onResize);
+    if (window.ResizeObserver) new ResizeObserver(onResize).observe(stage);
+
     /* diagnostics: lets the walkthrough be probed from the console
        and by the automated checks */
     window.__mawar = {
       walk: walk,
       scene: scene,
       camera: camera,
+      renderer: renderer, // draw/program counts for the checks (PERF)
+      controls: controls,
       mode: function () {
         return mode;
       },
       setMode: setMode,
       selectFloor: selectFloor,
     };
+  } else {
+    hideLoading(); // showFallback() already replaced the stage
   }
 }
 

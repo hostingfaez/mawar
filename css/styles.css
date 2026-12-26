@@ -608,6 +608,18 @@ body.walking .zoom-only {
   font-size: 16px;
 }
 
+/* ---------- first-paint loading state (PERF-06) ---------- */
+
+.stage-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 13.5px;
+  background: var(--bg-softer);
+}
+
 /* ---------- Side panel ---------- */
 
 .side-panel {
