@@ -9,6 +9,7 @@
 
 import * as THREE from "three";
 import { mergeGeometries } from "../vendor/BufferGeometryUtils.js";
+import { getScreenTexture, setSlideTitle } from "./textures.js";
 
 /* ---------- materials (module-level cache, never disposed) ---------- */
 
@@ -40,6 +41,7 @@ const MAT_DEFS = {
     metalness: 0.0,
     envMapIntensity: 0.3,
   },
+  /* dark CCTV lens glass (kept as the original dark screen material) */
   screen: {
     color: 0x0b1524,
     roughness: 0.26,
@@ -48,10 +50,45 @@ const MAT_DEFS = {
     emissiveIntensity: 1.1,
     envMapIntensity: 0.4,
   },
+  /* VIS-02D: procedural display content (emissiveMap attached in getMat;
+     white emissive so the canvas content colour is preserved; restrained
+     intensities tuned under the accepted VIS-01 lighting) */
+  screenOffice: {
+    color: 0x0a0f16,
+    roughness: 0.2,
+    metalness: 0.05,
+    emissive: 0xffffff,
+    emissiveIntensity: 1.15,
+    envMapIntensity: 0.4,
+  },
+  screenLab: {
+    color: 0x0a0f16,
+    roughness: 0.2,
+    metalness: 0.05,
+    emissive: 0xffffff,
+    emissiveIntensity: 1.15,
+    envMapIntensity: 0.4,
+  },
+  boardDash: {
+    color: 0x0a1424,
+    roughness: 0.28,
+    metalness: 0.12,
+    emissive: 0xffffff,
+    emissiveIntensity: 1.25,
+    envMapIntensity: 0.4,
+  },
+  boardSlide: {
+    color: 0x0a1424,
+    roughness: 0.28,
+    metalness: 0.12,
+    emissive: 0xffffff,
+    emissiveIntensity: 1.05,
+    envMapIntensity: 0.4,
+  },
   bezel: {
-    color: 0x151d2b,
-    roughness: 0.36,
-    metalness: 0.38,
+    color: 0x141a24,
+    roughness: 0.52,
+    metalness: 0.05,
     envMapIntensity: 0.9,
   },
   board: {
@@ -137,9 +174,9 @@ const MAT_DEFS = {
     envMapIntensity: 0.3,
   },
   stair: {
-    color: 0x9fadc2,
-    roughness: 0.62,
-    metalness: 0.12,
+    color: 0xa8a296,
+    roughness: 0.78,
+    metalness: 0.08,
     envMapIntensity: 0.35,
   },
   metal: {
@@ -179,13 +216,28 @@ const MAT_DEFS = {
 };
 
 const MAT_CACHE = {};
+const SCREEN_MAP_KEYS = {
+  screenOffice: "screenOffice",
+  screenLab: "screenLab",
+  boardDash: "boardDash",
+  boardSlide: "boardSlide",
+};
 
 function getMat(key) {
   if (MAT_CACHE[key]) return MAT_CACHE[key];
-  const def = MAT_DEFS[key] || MAT_DEFS.metal;
+  const def = Object.assign({}, MAT_DEFS[key] || MAT_DEFS.metal);
+  if (SCREEN_MAP_KEYS[key])
+    def.emissiveMap = getScreenTexture(SCREEN_MAP_KEYS[key]);
   const m = new THREE.MeshStandardMaterial(def);
+  m.userData.surfaceKey = key;
   MAT_CACHE[key] = m;
   return m;
+}
+
+/* VIS-02D/warm-up: ensure all screen-content material variants exist so
+   the APP can compile them at initialization (flat program count). */
+export function warmUpSurfaceMaterials() {
+  return ["screenOffice", "screenLab", "boardDash", "boardSlide"].map(getMat);
 }
 
 /* ---------- builder ---------- */
@@ -296,8 +348,9 @@ function place(B, cx, cz, a) {
 
 /* ---------- primitives ---------- */
 
-function workstation(B, cx, cz, a) {
+function workstation(B, cx, cz, a, screenKey) {
   const p = place(B, cx, cz, a);
+  const sk = screenKey || "screenLab";
   /* desk — top, modesty panel, end panels, drawer pedestal */
   p("deskTop", 1.46, 0.05, 0.76, 0, 0.735, 0);
   p("desk", 1.36, 0.42, 0.05, 0, 0.5, -0.33); // modesty panel
@@ -312,7 +365,7 @@ function workstation(B, cx, cz, a) {
 
   /* monitor — bezel, panel, stand, base */
   p("bezel", 0.62, 0.39, 0.045, 0, 1.075, -0.22);
-  p("screen", 0.55, 0.32, 0.04, 0, 1.075, -0.212); // display faces the chair (+z): 5.5 mm proud of the bezel, never coplanar with it
+  p(sk, 0.55, 0.32, 0.04, 0, 1.075, -0.212); // display faces the chair (+z): 5.5 mm proud of the bezel, never coplanar with it
   p("metal", 0.11, 0.24, 0.05, 0, 0.855, -0.22);
   p("metal", 0.34, 0.025, 0.2, 0, 0.755, -0.17);
 
@@ -530,6 +583,7 @@ function fillWorkstations(B, rect, n, opt) {
   const pitchZ = Math.min(cellD * 1.3, D / rows);
   const zStart = r.z1 + (D - pitchZ * rows) / 2;
   const face = opt.face || 0;
+  const screenKey = opt.screenKey || "screenLab";
 
   let i = 0;
   for (let row = 0; row < rows && i < n; row++) {
@@ -537,7 +591,7 @@ function fillWorkstations(B, rect, n, opt) {
     for (let c = 0; c < cols && i < n; c++) {
       const cx = r.x1 + pitchX * (c + 0.5);
       if (free(cx, cz, 0.8, 0.9, keep)) {
-        workstation(B, cx, cz, face);
+        workstation(B, cx, cz, face, screenKey);
         i++;
       }
     }
@@ -576,7 +630,7 @@ function fillOffices(B, rect, n, opt) {
     for (let c = 0; c < perRow && i < n; c++) {
       const cx = r.x1 + pitchX * (c + 0.5);
       if (!free(cx, cz, 0.8, 0.9, keep)) continue;
-      workstation(B, cx, cz, face);
+      workstation(B, cx, cz, face, opt.screenKey || "screenOffice");
       i++;
       if (c > 0) {
         const pd = Math.min(pitchZ - 0.4, 2.4);
@@ -620,15 +674,16 @@ function partitionRun(B, x1, x2, z, keep) {
 }
 
 /** Seminar / lecture room: screen on the north wall, chairs in rows. */
-function fillSeminar(B, rect, n, keep) {
+function fillSeminar(B, rect, n, keep, roomName) {
   const r = inset(rect, 1.4);
   const W = r.x2 - r.x1,
     D = r.z2 - r.z1;
   if (W < 4 || D < 4 || n <= 0) return;
 
-  // presentation screen
+  // presentation screen (title slide uses the approved room name)
+  if (roomName) setSlideTitle(roomName);
   const sw = Math.min(5.2, W * 0.55);
-  B.box("board", sw, 2.0, 0.12, (r.x1 + r.x2) / 2, 1.75, r.z1 + 0.14, 0);
+  B.box("boardSlide", sw, 2.0, 0.12, (r.x1 + r.x2) / 2, 1.75, r.z1 + 0.14, 0);
   B.box(
     "desk",
     Math.min(2.2, W * 0.3),
@@ -817,15 +872,19 @@ export function furnishRoom(B, room, rect, keep) {
         face: 0,
         pad: 1.5,
         keep: keep,
+        screenKey: "screenLab",
       });
       break;
 
     case "office":
-      fillOffices(B, rect, f.count || 25, { keep: keep });
+      fillOffices(B, rect, f.count || 25, {
+        keep: keep,
+        screenKey: "screenOffice",
+      });
       break;
 
     case "seminar":
-      fillSeminar(B, rect, f.count || 40, keep);
+      fillSeminar(B, rect, f.count || 40, keep, room.name);
       break;
 
     case "conference":
@@ -853,6 +912,7 @@ export function furnishRoom(B, room, rect, keep) {
         face: 0,
         pad: 1.6,
         keep: keep,
+        screenKey: "screenLab",
       });
       // rack bank on the west side of the north zone
       const rackZone = {
@@ -865,7 +925,7 @@ export function furnishRoom(B, room, rect, keep) {
       // video wall
       const bw = Math.min(7.5, (rect.x2 - rect.x1) * 0.62);
       B.box(
-        "board",
+        "boardDash",
         bw,
         2.4,
         0.16,
@@ -899,7 +959,7 @@ export function furnishRoom(B, room, rect, keep) {
         B.box("metal", 0.07, 0.06, 0.6, cx - 1.55, 1.145, cz, 0); // feet
         B.box("metal", 0.07, 0.06, 0.6, cx + 1.55, 1.145, cz, 0);
         /* receptionist side */
-        B.box("screen", 1.02, 0.58, 0.06, cx + 0.55, 1.46, cz + 0.2, 0);
+        B.box("screenOffice", 1.02, 0.58, 0.06, cx + 0.55, 1.46, cz + 0.2, 0);
         B.box("bezel", 1.12, 0.66, 0.05, cx + 0.55, 1.46, cz + 0.245, 0);
         B.box("metal", 0.1, 0.22, 0.05, cx + 0.55, 1.2, cz + 0.24, 0);
         B.box("bezel", 0.38, 0.022, 0.15, cx + 0.05, 1.14, cz + 0.16, 0);

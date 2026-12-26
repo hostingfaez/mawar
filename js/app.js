@@ -13,8 +13,30 @@ import {
   stairLayout,
   accessPoint,
   cctvCam,
+  warmUpSurfaceMaterials,
 } from "./furniture.js";
 import { WalkController } from "./walk.js";
+import {
+  FLOOR_FAMILIES,
+  PAVER_PERIOD,
+  WALL_PERIOD,
+  CEILING_PERIOD,
+  applyBoxWorldUV,
+  getPaverTexture,
+  getFloorFamilyTexture,
+  getWallTexture,
+  getCeilingTexture,
+  getFallbackTexture,
+  getOutdoorGroundTexture,
+  getMuralTexture,
+  setSlideTitle,
+  setMaxAnisotropy,
+  setSrgbEnabled,
+  initAllSurfaceTextures,
+  textureStats,
+  textureTotalMs,
+  isSrgbEnabled,
+} from "./textures.js";
 
 /* ---------- dom ---------- */
 const stage = document.getElementById("stage");
@@ -104,6 +126,29 @@ const LIGHT_NOENV = {
    margin around the full footprint, walls and 2 m shadow ring. */
 const SHADOW_BOUNDS = { left: -41, right: 41, top: 34.5, bottom: -34.5 };
 
+/* ---------- VIS-02 diagnostic init configuration (P-9 / P-8) ----------
+   Read once at load; purely reversible and separate from the UI:
+     ?plate=B  -> orbit floor plates use the opaque path at opacity 1.0
+                  (P-9 / P-O2 comparison Variant B; default is A = 0.92)
+     ?srgb=off -> disables sRGB tagging on procedural colour textures
+                  (P-8 isolated before/after evidence only; default on)
+   The default production path is always Variant A and sRGB on. */
+const DIAG = (function () {
+  let plateVariant = "A";
+  let srgb = true;
+  try {
+    const q = new URLSearchParams(location.search);
+    const p = (q.get("plate") || "").toLowerCase();
+    if (p === "b" || p === "opaque" || p === "1.0" || p === "1") {
+      plateVariant = "B";
+    }
+    if (q.get("srgb") === "off" || q.get("srgb") === "0") srgb = false;
+  } catch (_) {}
+  return { plateVariant: plateVariant, srgb: srgb };
+})();
+const PLATE_VARIANT = DIAG.plateVariant;
+let TEXTURE_INIT_MS = 0;
+
 /* ---------- three basics ---------- */
 let renderer, scene, camera, controls, raycaster;
 const mouse = new THREE.Vector2();
@@ -138,158 +183,15 @@ const ENV_STATE = {
   initError: null,
 };
 
-/* ---------- textures ---------- */
+/* ---------- textures (VIS-02: cached procedural families) ---------- */
 
-let FLOOR_TEX = null;
 function getFloorTexture() {
-  if (!FLOOR_TEX) FLOOR_TEX = makeFloorTexture();
-  return FLOOR_TEX;
+  return getPaverTexture();
 }
 
-/** a soft tile grid, drawn once and reused */
-function makeFloorTexture() {
-  const c = document.createElement("canvas");
-  c.width = c.height = 256;
-  const g = c.getContext("2d");
-  g.fillStyle = "#f2f5fa";
-  g.fillRect(0, 0, 256, 256);
-  /* subtle tonal variation per tile */
-  for (let ty = 0; ty < 2; ty++) {
-    for (let tx = 0; tx < 2; tx++) {
-      const v = 226 + Math.random() * 26;
-      g.fillStyle = "rgb(" + v + "," + (v + 5) + "," + (v + 12) + ")";
-      g.fillRect(tx * 128, ty * 128, 128, 128);
-    }
-  }
-  /* visible tile joints */
-  g.strokeStyle = "rgba(108,126,152,0.85)";
-  g.lineWidth = 4;
-  for (let i = 0; i <= 2; i++) {
-    g.beginPath();
-    g.moveTo(i * 128, 0);
-    g.lineTo(i * 128, 256);
-    g.stroke();
-    g.beginPath();
-    g.moveTo(0, i * 128);
-    g.lineTo(256, i * 128);
-    g.stroke();
-  }
-  /* fine speckle so it is not plastic-flat */
-  for (let i = 0; i < 900; i++) {
-    const x = Math.random() * 256,
-      y = Math.random() * 256;
-    const r = 1 + Math.random() * 3;
-    g.fillStyle = "rgba(120,140,170," + (Math.random() * 0.16).toFixed(3) + ")";
-    g.beginPath();
-    g.arc(x, y, r, 0, 6.284);
-    g.fill();
-    g.fillStyle = "rgba(255,255,255," + (Math.random() * 0.18).toFixed(3) + ")";
-    g.beginPath();
-    g.arc(x + 1, y + 1, r, 0, 6.284);
-    g.fill();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(34, 17);
-  t.anisotropy = 8;
-  return t;
-}
-
-/** a light ceiling panel grid */
-function makeCeilingTexture() {
-  const c = document.createElement("canvas");
-  c.width = c.height = 256;
-  const g = c.getContext("2d");
-  g.fillStyle = "#e8edf4";
-  g.fillRect(0, 0, 256, 256);
-  g.strokeStyle = "rgba(150,168,192,0.75)";
-  g.lineWidth = 3;
-  for (let i = 0; i <= 2; i++) {
-    g.beginPath();
-    g.moveTo(i * 128, 0);
-    g.lineTo(i * 128, 256);
-    g.stroke();
-    g.beginPath();
-    g.moveTo(0, i * 128);
-    g.lineTo(256, i * 128);
-    g.stroke();
-  }
-  for (let i = 0; i < 300; i++) {
-    const x = Math.random() * 256,
-      y = Math.random() * 256;
-    g.fillStyle = "rgba(120,140,170," + (Math.random() * 0.08).toFixed(3) + ")";
-    g.beginPath();
-    g.arc(x, y, 2 + Math.random() * 5, 0, 6.284);
-    g.fill();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(20, 10);
-  return t;
-}
-
-/** A cheerful wall mural — bold flat geometric art (chevrons, discs, arcs)
- *  on a light ground. Clean and intentional, like real office wall graphics. */
-function makeMuralTexture(seed) {
-  const W = 512,
-    H = 256;
-  const c = document.createElement("canvas");
-  c.width = W;
-  c.height = H;
-  const g = c.getContext("2d");
-  const palettes = [
-    ["#2f7fe0", "#f2b134", "#e0562f", "#2f9e63", "#7c5cd6"],
-    ["#e0562f", "#2f9e63", "#2f7fe0", "#f2b134", "#d64d7c"],
-    ["#7c5cd6", "#2f9e63", "#f2b134", "#2f7fe0", "#e0562f"],
-  ];
-  const pal = palettes[seed % palettes.length];
-  const rnd = (n) => {
-    const x = Math.sin(seed * 97.13 + n * 41.7) * 43758.5453;
-    return x - Math.floor(x);
-  };
-  /* warm light ground */
-  g.fillStyle = "#f4f1ea";
-  g.fillRect(0, 0, W, H);
-
-  /* big bold discs */
-  for (let i = 0; i < 4; i++) {
-    g.fillStyle = pal[i % pal.length];
-    g.beginPath();
-    g.arc(rnd(i) * W, rnd(i + 9) * H, 42 + rnd(i + 3) * 66, 0, 6.284);
-    g.fill();
-  }
-  /* chevron / diagonal bands */
-  g.lineWidth = 26;
-  for (let i = 0; i < 4; i++) {
-    g.strokeStyle = pal[(i + 2) % pal.length];
-    const y0 = rnd(i + 21) * H;
-    g.beginPath();
-    g.moveTo(-20, y0);
-    g.lineTo(W + 20, y0 - 60 - rnd(i + 5) * 90);
-    g.stroke();
-  }
-  /* a couple of triangles */
-  for (let i = 0; i < 3; i++) {
-    g.fillStyle = pal[(i + 4) % pal.length];
-    const x = rnd(i + 31) * W,
-      y = rnd(i + 41) * H,
-      r = 34 + rnd(i + 51) * 40;
-    g.beginPath();
-    g.moveTo(x, y - r);
-    g.lineTo(x + r, y + r);
-    g.lineTo(x - r, y + r);
-    g.closePath();
-    g.fill();
-  }
-  /* thin outline accents for a hand-made feel */
-  g.lineWidth = 5;
-  g.strokeStyle = "#2b3646";
-  for (let i = 0; i < 3; i++) {
-    g.beginPath();
-    g.arc(rnd(i + 61) * W, rnd(i + 71) * H, 28 + rnd(i + 81) * 30, 0, 6.284);
-    g.stroke();
-  }
-  return new THREE.CanvasTexture(c);
+/* mural textures are cached per seed in textures.js (sRGB tagged, P-8) */
+function muralTex(seed) {
+  return getMuralTexture(seed);
 }
 
 /** A natural daylight skybox (equirectangular) for the Malaysian campus:
@@ -366,40 +268,7 @@ function makeOutdoor() {
   const grp = new THREE.Group();
 
   /* neutral daylight campus ground (geometry unchanged) */
-  const groundTex = (function () {
-    const c = document.createElement("canvas");
-    c.width = c.height = 256;
-    const g = c.getContext("2d");
-    const rnd = (n) => {
-      const x = Math.sin(31.7 + n * 17.3) * 43758.5453;
-      return x - Math.floor(x);
-    };
-    g.fillStyle = "#8f9987";
-    g.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 400; i++) {
-      g.fillStyle =
-        "rgba(" +
-        ((108 + rnd(i) * 46) | 0) +
-        "," +
-        ((124 + rnd(i + 500) * 42) | 0) +
-        "," +
-        ((98 + rnd(i + 900) * 38) | 0) +
-        ",0.42)";
-      g.beginPath();
-      g.arc(
-        rnd(i + 50) * 256,
-        rnd(i + 90) * 256,
-        6 + rnd(i + 7) * 22,
-        0,
-        6.284,
-      );
-      g.fill();
-    }
-    const t = new THREE.CanvasTexture(c);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.repeat.set(40, 40);
-    return t;
-  })();
+  const groundTex = getOutdoorGroundTexture();
 
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(620, 620),
@@ -590,6 +459,24 @@ function initGL() {
   renderer.shadowMap.needsUpdate = true;
   stageCanvas.appendChild(renderer.domElement);
 
+  /* VIS-02C: clamp anisotropy to the actual renderer capability and
+     generate every procedural colour texture once, under the loading
+     state, before any floor is built. P-8 diagnostic: ?srgb=off skips
+     the sRGB tag on procedural colour textures (default: on). */
+  setMaxAnisotropy(
+    renderer.capabilities && renderer.capabilities.getMaxAnisotropy
+      ? renderer.capabilities.getMaxAnisotropy()
+      : 1,
+  );
+  setSrgbEnabled(DIAG.srgb);
+  const seminarRoom = FLOORS.reduce(function (a, f) {
+    return a.concat(f.rooms);
+  }, []).find(function (r) {
+    return r.id === "f-seminar";
+  });
+  if (seminarRoom) setSlideTitle(seminarRoom.name);
+  TEXTURE_INIT_MS = initAllSurfaceTextures();
+
   scene = new THREE.Scene();
 
   /* VIS-01: one neutral RoomEnvironment PMREM shared by both modes; the
@@ -650,16 +537,19 @@ function initGL() {
   scene.add(rim);
 
   /* base slab under the whole footprint — tiled so the floor reads as
-     a real surface rather than a flat colour */
+     a real surface rather than a flat colour. Uses the cached paver
+     texture (no duplicate canvas generation) with world-scale UVs. */
   const slabW = 70 + 2.4;
   const slabD = 35 + 2.4;
+  const slabGeo = new THREE.BoxGeometry(slabW, 0.5, slabD);
+  applyBoxWorldUV(slabGeo, slabW, 0.5, slabD, PAVER_PERIOD);
   const slab = new THREE.Mesh(
-    new THREE.BoxGeometry(slabW, 0.5, slabD),
+    slabGeo,
     new THREE.MeshStandardMaterial({
       color: 0xd7dde6,
       roughness: 0.92,
       metalness: 0.03,
-      map: makeFloorTexture(),
+      map: getFloorTexture(),
       envMapIntensity: 0.4,
     }),
   );
@@ -691,15 +581,17 @@ function initGL() {
      recessed light panels, so the interior reads as a real ceiling */
   ceilingMesh = new THREE.Group();
 
+  const ceilGeo = new THREE.BoxGeometry(70 + 2.4, 0.18, 35 + 2.4);
+  applyBoxWorldUV(ceilGeo, 70 + 2.4, 0.18, 35 + 2.4, CEILING_PERIOD);
   const ceilSlab = new THREE.Mesh(
-    new THREE.BoxGeometry(70 + 2.4, 0.18, 35 + 2.4),
+    ceilGeo,
     new THREE.MeshStandardMaterial({
       color: 0xf2f6fb,
       roughness: 0.95,
       metalness: 0.0,
       emissive: 0xc3d2e6,
       emissiveIntensity: CEILING_EMISSIVE, // P-11 owner-approved 0.82 (was 0.92)
-      map: makeCeilingTexture(),
+      map: getCeilingTexture(),
       envMapIntensity: 0.3,
     }),
   );
@@ -821,7 +713,9 @@ function buildWalls(group, rect, doors, mat) {
       z = pair[1];
     wallSegments(x1, x2, doorList(side)).forEach(function (s) {
       const len = s[1] - s[0];
-      const m = new THREE.Mesh(new THREE.BoxGeometry(len, WALL_H, T), mat);
+      const geo = new THREE.BoxGeometry(len, WALL_H, T);
+      applyBoxWorldUV(geo, len, WALL_H, T, WALL_PERIOD);
+      const m = new THREE.Mesh(geo, mat);
       m.position.set((s[0] + s[1]) / 2, hy, z);
       m.userData.keepMat = true;
       m.castShadow = true;
@@ -846,7 +740,9 @@ function buildWalls(group, rect, doors, mat) {
       x = pair[1];
     wallSegments(z1, z2, doorList(side)).forEach(function (s) {
       const len = s[1] - s[0];
-      const m = new THREE.Mesh(new THREE.BoxGeometry(T, WALL_H, len), mat);
+      const geo = new THREE.BoxGeometry(T, WALL_H, len);
+      applyBoxWorldUV(geo, T, WALL_H, len, WALL_PERIOD);
+      const m = new THREE.Mesh(geo, mat);
       m.position.set(x, hy, (s[0] + s[1]) / 2);
       m.userData.keepMat = true;
       m.castShadow = true;
@@ -925,12 +821,6 @@ function buildWallAccents(group, rect, doors, color) {
       add(pair[1], y, (sg[0] + sg[1]) / 2, bandD, sg[1] - sg[0]);
     });
   });
-}
-
-const MURAL_TEX = {};
-function muralTex(seed) {
-  if (!MURAL_TEX[seed]) MURAL_TEX[seed] = makeMuralTexture(seed);
-  return MURAL_TEX[seed];
 }
 
 /* mural materials are shared per seed and never disposed (PERF-05) */
@@ -1033,10 +923,32 @@ function wallMat() {
       roughness: 0.66,
       metalness: 0.03,
       side: THREE.DoubleSide,
+      /* VIS-02B/C: the map slot stays occupied in both modes (neutral
+         fallback in Orbit, subtle wall plaster in Walk) so no shader
+         variant is created at runtime and no needsUpdate is needed. */
+      map: getFallbackTexture(),
       envMapIntensity: 0.55,
     });
   }
   return WALL_MAT;
+}
+
+/* VIS-02B: mode-aware wall finish — Orbit keeps the accepted technical
+   white/blue wall colour (neutral fallback map), Walk shows an off-white
+   matte academic interior wall (subtle procedural texture). */
+function applyWallState(m) {
+  if (!WALL_MAT) wallMat();
+  if (m === "orbit") {
+    WALL_MAT.map = getFallbackTexture();
+    WALL_MAT.color.setHex(0xf2f5fa);
+    WALL_MAT.roughness = 0.66;
+  } else {
+    WALL_MAT.map = getWallTexture();
+    WALL_MAT.color.setHex(0xede8dc);
+    WALL_MAT.roughness = 0.85;
+  }
+  WALL_MAT.metalness = 0.03;
+  WALL_MAT.envMapIntensity = 0.55;
 }
 
 /* Doors from the data: [["n", atPlanPx, width], ...]
@@ -1059,48 +971,193 @@ function parseDoors(list, rect) {
   return out;
 }
 
+/* ---------- VIS-02: floor finish mapping + mode-aware plate materials ---------- */
+
+/* Illustrative architectural finishes (not claims about the surveyed
+   building's construction). Room-specific overrides take precedence over
+   the room-type fallback so rooms sharing a type can differ. */
+const FLOOR_FINISH_OVERRIDES = {
+  "g-open": { family: "polished", color: 0xffffff },
+  "g-collab": { family: "polished", color: 0xffffff },
+  "g-reception": { family: "polished", color: 0xffffff },
+  "f-seminar": { family: "carpet", color: 0x6e7480, roughness: 0.97 },
+  "f-backstage": { family: "vinyl", color: 0xf1f0ec },
+  "t-conf": { family: "wood", color: 0xd8c9b2, roughness: 0.55 },
+  "g-noc": { family: "tech", color: 0xffffff },
+  "g-mdf": { family: "tech", color: 0xc2c7ce },
+  "f-idf": { family: "tech", color: 0xc2c7ce },
+  "s-idf": { family: "tech", color: 0xc2c7ce },
+  "t-idf": { family: "tech", color: 0xc2c7ce },
+};
+const TYPE_FINISH_FALLBACK = {
+  lab: { family: "vinyl", color: 0xffffff },
+  office: { family: "carpet", color: 0x9ea4ad },
+  network: { family: "tech", color: 0xc2c7ce },
+  hall: { family: "carpet", color: 0x6e7480 },
+  common: { family: "polished", color: 0xffffff },
+  core: { family: "terrazzo", color: 0xffffff },
+};
+
+function makeFloorFinish(family, colorHex, roughnessOverride) {
+  const famKey = family in FLOOR_FAMILIES ? family : "vinyl";
+  const fam = FLOOR_FAMILIES[famKey];
+  return {
+    family: famKey,
+    label: fam.label,
+    period: fam.period,
+    tile: fam.tile,
+    roughness: roughnessOverride != null ? roughnessOverride : fam.roughness,
+    metalness: fam.metalness,
+    envMapIntensity: fam.envMapIntensity,
+    colorHex: colorHex,
+    tint: new THREE.Color(colorHex),
+    texture: getFloorFamilyTexture(famKey),
+  };
+}
+
+function floorFinishFor(room) {
+  if (room.furn && room.furn.kind === "stair") {
+    return makeFloorFinish("terrazzo", 0xffffff);
+  }
+  const spec =
+    FLOOR_FINISH_OVERRIDES[room.id] ||
+    TYPE_FINISH_FALLBACK[room.type] ||
+    TYPE_FINISH_FALLBACK.lab;
+  return makeFloorFinish(spec.family, spec.color, spec.roughness);
+}
+
 /* PERF-05: per-room materials live for the whole session (keyed by floor
  * + room) so switching storeys re-uses them instead of disposing and
- * recompiling the shader programs. Geometry is still rebuilt each switch;
- * highlight state is reset here so it never leaks into a rebuild. */
+ * recompiling the shader programs. Geometry is still rebuilt each switch.
+ * VIS-02C: both plate material variants (transparent Orbit A and opaque
+ * Walk / Orbit B) are created once with the map slot always occupied;
+ * applyPlateState only swaps uniforms/texture binds and the active plate
+ * instance on the mesh ? never transparent flags or needsUpdate. */
 const ROOM_MATS = {};
-function roomMaterials(room, color) {
+function roomMaterials(room, color, finish) {
   const key = currentFloor.id + ":" + room.id;
   let mats = ROOM_MATS[key];
   if (!mats) {
+    const basePlate = {
+      color: color.clone(),
+      roughness: 0.62,
+      metalness: 0.05,
+      map: getPaverTexture(),
+      emissive: color.clone(),
+      emissiveIntensity: 0.0,
+      envMapIntensity: 0.35,
+    };
+    const plateA = new THREE.MeshStandardMaterial(
+      Object.assign({}, basePlate, { transparent: true, opacity: 0.92 }),
+    );
+    plateA.userData.surfaceKey = "plateOrbitA";
+    const plateOpaque = new THREE.MeshStandardMaterial(
+      Object.assign({}, basePlate, { transparent: false, opacity: 1.0 }),
+    );
+    plateOpaque.userData.surfaceKey = "plateOpaque";
     mats = {
-      plate: new THREE.MeshStandardMaterial({
-        color: color,
-        roughness: 0.62,
-        metalness: 0.05,
-        transparent: true,
-        opacity: 0.92,
-        emissive: color,
-        emissiveIntensity: 0.0,
-        map: getFloorTexture(),
-        envMapIntensity: 0.35,
-      }),
+      key: key,
+      roomId: room.id,
+      typeColor: color.clone(),
+      finish: finish,
+      plateA: plateA,
+      plateOpaque: plateOpaque,
+      plate: plateA,
+      activePlate: plateA,
       edges: new THREE.LineBasicMaterial({
-        color: color,
+        color: color.clone(),
         transparent: true,
         opacity: 0.7,
       }),
       volume: new THREE.MeshBasicMaterial({
-        color: color,
+        color: color.clone(),
         transparent: true,
         opacity: 0.07,
         depthWrite: false,
         side: THREE.DoubleSide,
         forceSinglePass: true, // one pass for the "glass" mass (PERF-02)
       }),
+      uvPeriod: PAVER_PERIOD,
+      basePlateOpacity: 0.92,
+      baseEdgeOpacity: 0.7,
+      baseVolOpacity: 0.07,
+      mode: "orbit",
     };
     ROOM_MATS[key] = mats;
   }
-  mats.plate.opacity = 0.92;
-  mats.plate.emissiveIntensity = 0.0;
-  mats.volume.opacity = 0.07;
-  mats.edges.opacity = 0.7;
   return mats;
+}
+
+/* One state function for every cached room material. Iterates ALL floors
+   (ROOM_MATS is session-global) so a mode/floor flip never leaves a stale
+   colour or texture on another storey; updates the current floor's meshes
+   and their world-scale plate UVs as well. */
+function stylePlateEntry(mats, stateMode, variant) {
+  const orbit = stateMode === "orbit";
+  const useOpaque = !orbit || variant === "B";
+  const activePlate = useOpaque ? mats.plateOpaque : mats.plateA;
+  const propMap = orbit ? getPaverTexture() : mats.finish.texture;
+  const propColor = orbit ? mats.typeColor : mats.finish.tint;
+  const propRoughness = orbit ? 0.62 : mats.finish.roughness;
+  const propMetalness = orbit ? 0.05 : mats.finish.metalness;
+  const propEnv = orbit ? 0.35 : mats.finish.envMapIntensity;
+  const propOpacity = orbit ? (variant === "B" ? 1.0 : 0.92) : 1.0;
+  [mats.plateA, mats.plateOpaque].forEach(function (m) {
+    m.map = propMap;
+    m.color.copy(propColor);
+    m.roughness = propRoughness;
+    m.metalness = propMetalness;
+    m.envMapIntensity = propEnv;
+    m.opacity = propOpacity;
+    /* Orbit keeps the type-colour selection glow; Walk uses a restrained
+       warm-neutral glow so the realistic floor finish is not tinted by
+       the room category when the walker stands in a room. */
+    if (orbit) m.emissive.copy(mats.typeColor);
+    else m.emissive.setHex(0xfff4e8);
+    m.emissiveIntensity = 0;
+  });
+  mats.activePlate = activePlate;
+  mats.plate = activePlate;
+  mats.mode = stateMode;
+  mats.edges.color.set(orbit ? mats.typeColor : 0x8a919c);
+  mats.edges.opacity = orbit ? 0.7 : 0.35;
+  mats.volume.color.copy(mats.typeColor);
+  mats.volume.opacity = 0.07;
+  mats.uvPeriod = orbit ? PAVER_PERIOD : mats.finish.period;
+  mats.basePlateOpacity = propOpacity;
+  mats.baseEdgeOpacity = mats.edges.opacity;
+  mats.baseVolOpacity = 0.07;
+}
+
+function applyPlateState(stateMode, variant) {
+  const m = stateMode || mode;
+  const v = variant || PLATE_VARIANT;
+  Object.keys(ROOM_MATS).forEach(function (k) {
+    stylePlateEntry(ROOM_MATS[k], m, v);
+  });
+  Object.keys(roomObjs).forEach(function (id) {
+    const o = roomObjs[id];
+    const mats = ROOM_MATS[currentFloor.id + ":" + id];
+    if (!mats) return;
+    o.plate.material = mats.activePlate;
+    o.plate.userData.finishFamily = mats.finish.family;
+    o.plate.userData.finishLabel = mats.finish.label;
+    o.plate.userData.uvPeriod = mats.uvPeriod;
+    o.edges.material = mats.edges;
+    o.volume.material = mats.volume;
+    o.basePlateOpacity = mats.basePlateOpacity;
+    o.baseEdgeOpacity = mats.baseEdgeOpacity;
+    o.baseVolOpacity = mats.baseVolOpacity;
+    if (o.plate.geometry && o.plate.userData.size) {
+      applyBoxWorldUV(
+        o.plate.geometry,
+        o.plate.userData.size.w,
+        PLATE_H,
+        o.plate.userData.size.d,
+        mats.uvPeriod,
+      );
+    }
+  });
 }
 
 function makeRoom(room) {
@@ -1113,19 +1170,23 @@ function makeRoom(room) {
   const cx = (x1 + x2) / 2,
     cz = (z1 + z2) / 2;
   const color = new THREE.Color(TYPE_META[room.type].color);
+  const finish = floorFinishFor(room);
 
   const group = new THREE.Group();
 
-  /* floor plate — the coloured room area; the plate/edges/volume
-     materials come from the session cache (PERF-05) */
-  const mats = roomMaterials(room, color);
-  const plate = new THREE.Mesh(
-    new THREE.BoxGeometry(w, PLATE_H, d),
-    mats.plate,
-  );
+  /* floor plate ? mode-aware finish from the session cache (PERF-05/VIS-02) */
+  const mats = roomMaterials(room, color, finish);
+  stylePlateEntry(mats, mode, PLATE_VARIANT);
+  const plateGeo = new THREE.BoxGeometry(w, PLATE_H, d);
+  applyBoxWorldUV(plateGeo, w, PLATE_H, d, mats.uvPeriod);
+  const plate = new THREE.Mesh(plateGeo, mats.activePlate);
   plate.position.set(cx, SLAB_TOP + PLATE_H / 2, cz);
   plate.userData.roomId = room.id;
   plate.userData.keepMat = true;
+  plate.userData.finishFamily = mats.finish.family;
+  plate.userData.finishLabel = mats.finish.label;
+  plate.userData.uvPeriod = mats.uvPeriod;
+  plate.userData.size = { w: w, d: d };
   plate.receiveShadow = true;
   group.add(plate);
 
@@ -1138,7 +1199,7 @@ function makeRoom(room) {
   edges.position.copy(plate.position);
   group.add(edges);
 
-  /* translucent room volume — the "glass" mass */
+  /* translucent room volume ? the "glass" mass */
   const volume = new THREE.Mesh(
     new THREE.BoxGeometry(w, WALL_H, d),
     mats.volume,
@@ -1163,7 +1224,7 @@ function makeRoom(room) {
     Math.abs(room.id.length * 7 + room.x[0]) % 3,
   );
 
-  /* HTML label — omitted for secondary compartments that share a name */
+  /* HTML label ? omitted for secondary compartments that share a name */
   const label = document.createElement("div");
   label.className = "room-label";
   label.textContent = room.name;
@@ -1181,9 +1242,9 @@ function makeRoom(room) {
     center: new THREE.Vector3(cx, LABEL_Y, cz),
     rect: { x1: x1, z1: z1, x2: x2, z2: z2 },
     wallColliders: wallCols,
-    basePlateOpacity: 0.92,
-    baseVolOpacity: 0.07,
-    baseEdgeOpacity: 0.7,
+    basePlateOpacity: mats.basePlateOpacity,
+    baseVolOpacity: mats.baseVolOpacity,
+    baseEdgeOpacity: mats.baseEdgeOpacity,
   };
 }
 
@@ -1245,6 +1306,7 @@ function buildFloor(floor) {
   activeId = null;
   hoveredId = null;
 
+  applyWallState(mode);
   floorGroup = new THREE.Group();
 
   /* keep-out zones: stair cores, in world space — plus the approach in
@@ -1400,6 +1462,10 @@ function buildFloor(floor) {
   /* Wi-Fi APs + CCTV cameras around the floor */
   placeInfra(floorGroup, floor);
 
+  /* VIS-02C: apply the active mode's finish to every cached room material
+     (including other storeys) and the freshly built current-floor meshes */
+  applyPlateState(mode);
+
   scene.add(floorGroup);
 
   /* new scene contents: refresh the frozen shadow map once (PERF-03) and
@@ -1524,13 +1590,22 @@ function findLanding(rect, doors) {
 /* ---------- highlight ---------- */
 
 function applyHighlight() {
+  const walkMode = mode === "walk";
   Object.keys(roomObjs).forEach(function (id) {
     const o = roomObjs[id];
     const isActive = id === activeId;
     const isHover = id === hoveredId && !isActive;
 
     o.plate.material.opacity = isActive ? 1 : isHover ? 1 : o.basePlateOpacity;
-    o.plate.material.emissiveIntensity = isActive ? 0.55 : isHover ? 0.3 : 0;
+    o.plate.material.emissiveIntensity = isActive
+      ? walkMode
+        ? 0.06
+        : 0.55
+      : isHover
+        ? walkMode
+          ? 0.03
+          : 0.3
+        : 0;
     o.volume.material.opacity = isActive
       ? 0.42
       : isHover
@@ -2193,6 +2268,11 @@ function setMode(next) {
   const walking = next === "walk";
   mode = next;
 
+  /* VIS-02C: swap wall/plate finishes via uniform + texture binds only
+     (pre-warmed material variants, no needsUpdate, no transparent toggle) */
+  applyWallState(mode);
+  applyPlateState(mode);
+
   controls.enabled = !walking;
 
   /* first person needs a wider view than the model orbit — and a nearer
@@ -2241,6 +2321,9 @@ function setMode(next) {
     controls.enabled = true;
     controls.update();
   }
+
+  /* keep hover/selected highlight semantics across the mode flip */
+  applyHighlight();
 
   /* scene contents changed (ceiling/sky/volumes) — refresh the frozen
      shadow map once and draw the new state (PERF-03/04) */
@@ -2305,6 +2388,33 @@ autoBtn.addEventListener("click", function () {
    loading overlay; the orbit presentation is restored before animate(). */
 function warmUpRenderer() {
   if (!webglOk || !renderer || !scene || !camera) return;
+
+  /* VIS-02: prepare every material variant at init under the loading
+     state — the opaque floor-plate variant (Walk / Orbit B), the wall
+     map program and all four screen/board emissive-map materials. These
+     variants exist as real material instances (no runtime transparent
+     toggle, no needsUpdate), so compiling them here keeps the shader
+     program count flat for the whole session. */
+  const warmGroup = new THREE.Group();
+  const warmGeo = new THREE.BoxGeometry(0.06, 0.06, 0.06);
+  const warmMats = [];
+  const firstRoomKey = Object.keys(ROOM_MATS)[0];
+  if (firstRoomKey) {
+    /* compile both plate rendering paths (transparent Variant A and
+       opaque Walk / Variant B) regardless of the active diagnostic */
+    warmMats.push(ROOM_MATS[firstRoomKey].plateA);
+    warmMats.push(ROOM_MATS[firstRoomKey].plateOpaque);
+  }
+  warmUpSurfaceMaterials().forEach(function (m) {
+    if (m) warmMats.push(m);
+  });
+  warmMats.forEach(function (mat, i) {
+    const mesh = new THREE.Mesh(warmGeo, mat);
+    mesh.position.set(-24 + i * 0.25, 4.0, 0);
+    warmGroup.add(mesh);
+  });
+  scene.add(warmGroup);
+
   renderer.compile(scene, camera);
   const bg = scene.background;
   const ceilVis = ceilingMesh ? ceilingMesh.visible : false;
@@ -2320,6 +2430,95 @@ function warmUpRenderer() {
   scene.background = bg;
   if (walkLight) walkLight.intensity = wl;
   renderer.render(scene, camera);
+
+  scene.remove(warmGroup);
+  warmGeo.dispose();
+}
+
+/* VIS-02 diagnostics (read-only snapshot for tests/evidence) */
+function surfaceInfoSnapshot() {
+  const plates = [];
+  Object.keys(ROOM_MATS).forEach(function (k) {
+    const m = ROOM_MATS[k];
+    const active = m.activePlate;
+    plates.push({
+      key: k,
+      roomId: m.roomId,
+      family: m.finish.family,
+      familyLabel: m.finish.label,
+      period: m.finish.period,
+      tile: m.finish.tile,
+      finishTextureUuid: m.finish.texture.uuid,
+      uvPeriod: m.uvPeriod,
+      opacity: m.basePlateOpacity,
+      activeSurfaceKey: active.userData.surfaceKey,
+      activeTransparent: active.transparent,
+      activeMapUuid: active.map ? active.map.uuid : null,
+      activeColor: active.color.getHexString(),
+      activeRoughness: +active.roughness.toFixed(3),
+      activeMetalness: +active.metalness.toFixed(3),
+      activeEnv: active.envMapIntensity,
+      edgesColor: m.edges.color.getHexString(),
+      edgesOpacity: m.edges.opacity,
+    });
+  });
+  const ceilMat =
+    ceilingMesh && ceilingMesh.children[0]
+      ? ceilingMesh.children[0].material
+      : null;
+  return {
+    mode: mode,
+    plateVariant: PLATE_VARIANT,
+    srgb: isSrgbEnabled(),
+    texGenMs: TEXTURE_INIT_MS,
+    texTotalMs: textureTotalMs(),
+    texStats: textureStats(),
+    wall: WALL_MAT
+      ? {
+          color: WALL_MAT.color.getHexString(),
+          roughness: WALL_MAT.roughness,
+          envMapIntensity: WALL_MAT.envMapIntensity,
+          map: WALL_MAT.map === getWallTexture() ? "wall" : "fallback",
+          mapUuid: WALL_MAT.map ? WALL_MAT.map.uuid : null,
+          mapColorSpace: WALL_MAT.map ? WALL_MAT.map.colorSpace : null,
+        }
+      : null,
+    ceiling: ceilMat
+      ? {
+          color: ceilMat.color.getHexString(),
+          roughness: ceilMat.roughness,
+          mapColorSpace: ceilMat.map ? ceilMat.map.colorSpace : null,
+          emissive: ceilMat.emissive.getHexString(),
+          emissiveIntensity: ceilMat.emissiveIntensity,
+        }
+      : null,
+    ceilingEmissive: CEILING_EMISSIVE,
+    shadowBounds: SHADOW_BOUNDS,
+    roomMatCount: Object.keys(ROOM_MATS).length,
+    plates: plates,
+    textureUuids: {
+      paver: getPaverTexture().uuid,
+      wall: getWallTexture().uuid,
+      fallback: getFallbackTexture().uuid,
+      ceiling: getCeilingTexture().uuid,
+      outdoor: getOutdoorGroundTexture().uuid,
+      families: Object.keys(FLOOR_FAMILIES).reduce(function (a, f) {
+        a[f] = getFloorFamilyTexture(f).uuid;
+        return a;
+      }, {}),
+    },
+  };
+}
+
+function plateInfoSnapshot() {
+  return {
+    variant: PLATE_VARIANT,
+    orbitOpacity: PLATE_VARIANT === "B" ? 1.0 : 0.92,
+    orbitTransparent: PLATE_VARIANT !== "B",
+    orbitMaterialPath: PLATE_VARIANT === "B" ? "opaque" : "transparent",
+    defaultVariant: "A",
+    diagnosticOnly: true,
+  };
 }
 
 function envInfoSnapshot() {
@@ -2415,6 +2614,13 @@ async function init() {
       /* VIS-01 diagnostics (read-only snapshot for tests/evidence) */
       get envInfo() {
         return envInfoSnapshot();
+      },
+      /* VIS-02 diagnostics (read-only snapshot for tests/evidence) */
+      get surfaceInfo() {
+        return surfaceInfoSnapshot();
+      },
+      get plateInfo() {
+        return plateInfoSnapshot();
       },
       /* diagnostics/tests: forget the last stair zone so the next
          trigger entry always shows the prompt */

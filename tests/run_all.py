@@ -29,6 +29,7 @@ import test_collision
 import test_perf
 import test_stairs
 import test_vis
+import test_vis02
 
 MODULES = [
     test_aud01_escape,
@@ -39,6 +40,7 @@ MODULES = [
     test_stairs,
     test_perf,
     test_vis,
+    test_vis02,
 ]
 
 HOST, PORT = "127.0.0.1", 8177

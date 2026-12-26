@@ -337,14 +337,27 @@ def run():
                         row: row,
                         emissive: hit && hit.object.material.emissive
                             ? hit.object.material.emissive.getHexString() : null,
+                        hasEmissiveMap: !!(
+                            hit && hit.object.material.emissiveMap
+                            && hit.object.material.emissiveMap.isTexture
+                        ),
+                        surfaceKey: hit && hit.object.material.userData
+                            ? hit.object.material.userData.surfaceKey || null : null,
                     });
                 }
                 return out;
             }"""
         )
+        # VIS-02D intentionally superseded the old flat-blue emissive screen
+        # material (2b82d8). The office monitor now uses the procedural
+        # content material: white emissive with an emissiveMap, surfaceKey
+        # screenOffice; the first chair-side hit must still be the screen
+        # (not the bezel), preserving the original orientation coverage.
         for r in res:
             c.ok(
-                r["emissive"] == "2b82d8",
+                r["emissive"] == "ffffff"
+                and r["hasEmissiveMap"]
+                and r["surfaceKey"] == "screenOffice",
                 "row-%s monitor faces its chair (first hit is the screen)" % r["row"],
                 r,
             )
