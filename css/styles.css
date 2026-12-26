@@ -299,10 +299,10 @@ button {
 .stage {
   position: relative;
   overflow: hidden;
-  background:
-    linear-gradient(#eceef2 1px, transparent 1px) 0 0 / 28px 28px,
-    linear-gradient(90deg, #eceef2 1px, transparent 1px) 0 0 / 28px 28px,
-    #f7f8fa;
+  /* flat backdrop only: the perspective 3D grid on the ground plane is
+     the GridHelper in the scene — a second static CSS grid here would
+     double it up behind the transparent canvas */
+  background: #f7f8fa;
   height: clamp(440px, 64vh, 820px);
   cursor: grab;
   touch-action: none;

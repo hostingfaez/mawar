@@ -63,10 +63,12 @@ const PLATE_H = 0.3;
 const WALL_H = 2.4;
 const WALL_T = 0.14;
 const TOP = PLATE_H + WALL_H; // 2.7
-/* Walls are drawn but not solid: with doorways the walker kept getting
-   hemmed in against them. Furniture and the building edge still stop
-   you, so it reads as a building without ever trapping anyone. */
-const WALL_COLLISION = false;
+/* Walls are solid to the walker: the doorway cuts apply to the geometry
+   AND to the colliders, so every legitimate door stays passable (verified
+   across all four floors by tests/test_collision.py). The earlier
+   "walker kept getting hemmed in" note applied before the shared-wall
+   door merge in buildFloor. */
+const WALL_COLLISION = true;
 const LABEL_Y = TOP + 0.55;
 
 /* ---------- three basics ---------- */
@@ -696,20 +698,28 @@ function buildWallAccents(group, rect, doors, color) {
     m.userData.keepMat = true; // shared ACCENT_MATS — never dispose (PERF-05)
     group.add(m);
   }
+  /* The band runs from the shared wall boundary to 0.0175 m past the
+     room-facing face. The old T+0.035 band, centred on the wall
+     centreline, poked 0.0175 m into the neighbour's wall — and the two
+     rooms' bands then overlapped by 0.035 m with coplanar top faces and
+     different colours, which z-fought in orbit. Ending exactly at the
+     boundary keeps the visible room-side protrusion unchanged. */
+  const bandD = T + 0.0175;
+  const bandOff = bandD / 2 - T / 2;
   [
-    ["n", z1 + T / 2],
-    ["s", z2 - T / 2],
+    ["n", z1 + T / 2 + bandOff],
+    ["s", z2 - T / 2 - bandOff],
   ].forEach(function (pair) {
     wallSegments(x1, x2, doorList(pair[0])).forEach(function (sg) {
-      add((sg[0] + sg[1]) / 2, y, pair[1], sg[1] - sg[0], T + 0.035);
+      add((sg[0] + sg[1]) / 2, y, pair[1], sg[1] - sg[0], bandD);
     });
   });
   [
-    ["w", x1 + T / 2],
-    ["e", x2 - T / 2],
+    ["w", x1 + T / 2 + bandOff],
+    ["e", x2 - T / 2 - bandOff],
   ].forEach(function (pair) {
     wallSegments(z1, z2, doorList(pair[0])).forEach(function (sg) {
-      add(pair[1], y, (sg[0] + sg[1]) / 2, T + 0.035, sg[1] - sg[0]);
+      add(pair[1], y, (sg[0] + sg[1]) / 2, bandD, sg[1] - sg[0]);
     });
   });
 }
@@ -1032,14 +1042,26 @@ function buildFloor(floor) {
 
   floorGroup = new THREE.Group();
 
-  /* keep-out zones: stair cores, in world space */
-  const keep = (floor.cores || []).map(function (c) {
+  /* keep-out zones: stair cores, in world space — plus the approach in
+     front of every core doorway, so furniture on the neighbouring side
+     can never block a stair entrance */
+  const coreList = floor.cores || [];
+  const keep = coreList.map(function (c) {
     return {
       x1: wx(c.x[0]),
       z1: wz(c.x[1]),
       x2: wx(c.x[2]),
       z2: wz(c.x[3]),
     };
+  });
+  coreList.forEach(function (c) {
+    const coreRect = {
+      x1: wx(c.x[0]),
+      z1: wz(c.x[1]),
+      x2: wx(c.x[2]),
+      z2: wz(c.x[3]),
+    };
+    keep.push.apply(keep, doorZones(c, coreRect));
   });
 
   /* everything a walker can bump into */
@@ -1101,7 +1123,12 @@ function buildFloor(floor) {
       x2: wx(room.x[2]),
       z2: wz(room.x[3]),
     };
-    const fb = createBuilder();
+    /* furniture must never sit in a doorway or a stair-core approach;
+       stair-core ROOMS build only the flight, which is walked *on* —
+       same no-collide rule as the floor.cores path (FIX-02) */
+    const fb = createBuilder(
+      room.furn && room.furn.kind === "stair" ? { collide: false } : null,
+    );
     furnishRoom(fb, room, rect, keep.concat(doorZones(room, rect)));
     floorGroup.add(fb.build());
     colliders.push.apply(colliders, fb.colliders());
@@ -1235,7 +1262,7 @@ stage.addEventListener("pointermove", function (e) {
       dragging = true;
     return;
   }
-  if (!webglOk) return;
+  if (!webglOk || !camera) return; // raycaster/camera exist only after initGL()
   const id = pickAt(e.clientX, e.clientY);
   if (id !== hoveredId) {
     hoveredId = id;
@@ -1247,7 +1274,9 @@ stage.addEventListener("pointermove", function (e) {
 stage.addEventListener("pointerup", function (e) {
   stage.classList.remove("dragging");
   if (mode === "walk") return;
-  if (!webglOk) return; // no raycaster exists without WebGL (AUD-02)
+  // no raycaster until initGL() — neither without WebGL (AUD-02) nor
+  // during the async first-paint window (PERF-06)
+  if (!webglOk || !camera) return;
   if (dragging || Date.now() - downT > 600) return;
   const id = pickAt(e.clientX, e.clientY);
   if (id) selectRoom(id);
@@ -1842,8 +1871,11 @@ function setMode(next) {
 
   controls.enabled = !walking;
 
-  /* first person needs a wider view than the model orbit */
+  /* first person needs a wider view than the model orbit — and a nearer
+     clip plane: the walker keeps 0.33 m from walls and furniture, and
+     the orbit near plane (0.5 m) would slice through them up close */
   camera.fov = walking ? 70 : 42;
+  camera.near = walking ? 0.12 : 0.5;
   camera.updateProjectionMatrix();
 
   if (walking) {

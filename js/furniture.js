@@ -13,36 +13,61 @@ import { mergeGeometries } from "../vendor/BufferGeometryUtils.js";
 /* ---------- materials (module-level cache, never disposed) ---------- */
 
 const MAT_DEFS = {
-  desk:    { color: 0xdfe7f2, roughness: 0.66, metalness: 0.06 },
-  deskTop: { color: 0xf1f5fa, roughness: 0.42, metalness: 0.10 },
-  chair:   { color: 0x33445e, roughness: 0.84, metalness: 0.05 },
-  cushion: { color: 0x6a82a6, roughness: 0.96, metalness: 0.00 },
-  screen:  { color: 0x0b1524, roughness: 0.26, metalness: 0.25,
-             emissive: 0x2b82d8, emissiveIntensity: 1.1 },
-  bezel:   { color: 0x151d2b, roughness: 0.36, metalness: 0.38 },
-  board:   { color: 0x0a1424, roughness: 0.28, metalness: 0.20,
-             emissive: 0x2e86d8, emissiveIntensity: 1.2 },
-  white:   { color: 0xeef3fa, roughness: 0.52, metalness: 0.05 },
-  rack:    { color: 0x161f2f, roughness: 0.42, metalness: 0.62 },
+  desk: { color: 0xdfe7f2, roughness: 0.66, metalness: 0.06 },
+  deskTop: { color: 0xf1f5fa, roughness: 0.42, metalness: 0.1 },
+  chair: { color: 0x33445e, roughness: 0.84, metalness: 0.05 },
+  cushion: { color: 0x6a82a6, roughness: 0.96, metalness: 0.0 },
+  screen: {
+    color: 0x0b1524,
+    roughness: 0.26,
+    metalness: 0.25,
+    emissive: 0x2b82d8,
+    emissiveIntensity: 1.1,
+  },
+  bezel: { color: 0x151d2b, roughness: 0.36, metalness: 0.38 },
+  board: {
+    color: 0x0a1424,
+    roughness: 0.28,
+    metalness: 0.2,
+    emissive: 0x2e86d8,
+    emissiveIntensity: 1.2,
+  },
+  white: { color: 0xeef3fa, roughness: 0.52, metalness: 0.05 },
+  rack: { color: 0x161f2f, roughness: 0.42, metalness: 0.62 },
   rackfac: { color: 0x0a0f18, roughness: 0.34, metalness: 0.55 },
-  led:     { color: 0x0a1524, roughness: 0.32, metalness: 0.32,
-             emissive: 0x35e0a0, emissiveIntensity: 1.9 },
-  wood:    { color: 0xb07f4e, roughness: 0.62, metalness: 0.03 },
-  woodDark:{ color: 0x8a5c34, roughness: 0.68, metalness: 0.03 },
-  sofa:    { color: 0x3d6f9e, roughness: 0.90, metalness: 0.00 },
-  part:    { color: 0xc9d3e2, roughness: 0.72, metalness: 0.04 },
-  plant:   { color: 0x2f9e63, roughness: 0.88, metalness: 0.00 },
-  plant2:  { color: 0x227a4a, roughness: 0.90, metalness: 0.00 },
-  pot:     { color: 0x8d5a3b, roughness: 0.74, metalness: 0.03 },
-  soil:    { color: 0x402619, roughness: 1.0, metalness: 0.00 },
-  stair:   { color: 0x9fadc2, roughness: 0.62, metalness: 0.12 },
-  metal:   { color: 0x93a2b8, roughness: 0.32, metalness: 0.80 },
-  glass:   { color: 0x9fd4ee, roughness: 0.06, metalness: 0.15,
-             transparent: true, opacity: 0.26 },
-  sign:    { color: 0x1f3d6b, roughness: 0.38, metalness: 0.24 },
-  signLit: { color: 0x2f7fe0, roughness: 0.3, metalness: 0.15,
-             emissive: 0x2f7fe0, emissiveIntensity: 0.85 },
-  rug:     { color: 0x8a3f4c, roughness: 0.98, metalness: 0.0 },
+  led: {
+    color: 0x0a1524,
+    roughness: 0.32,
+    metalness: 0.32,
+    emissive: 0x35e0a0,
+    emissiveIntensity: 1.9,
+  },
+  wood: { color: 0xb07f4e, roughness: 0.62, metalness: 0.03 },
+  woodDark: { color: 0x8a5c34, roughness: 0.68, metalness: 0.03 },
+  sofa: { color: 0x3d6f9e, roughness: 0.9, metalness: 0.0 },
+  part: { color: 0xc9d3e2, roughness: 0.72, metalness: 0.04 },
+  plant: { color: 0x2f9e63, roughness: 0.88, metalness: 0.0 },
+  plant2: { color: 0x227a4a, roughness: 0.9, metalness: 0.0 },
+  pot: { color: 0x8d5a3b, roughness: 0.74, metalness: 0.03 },
+  soil: { color: 0x402619, roughness: 1.0, metalness: 0.0 },
+  stair: { color: 0x9fadc2, roughness: 0.62, metalness: 0.12 },
+  metal: { color: 0x93a2b8, roughness: 0.32, metalness: 0.8 },
+  glass: {
+    color: 0x9fd4ee,
+    roughness: 0.06,
+    metalness: 0.15,
+    transparent: true,
+    opacity: 0.26,
+  },
+  sign: { color: 0x1f3d6b, roughness: 0.38, metalness: 0.24 },
+  signLit: {
+    color: 0x2f7fe0,
+    roughness: 0.3,
+    metalness: 0.15,
+    emissive: 0x2f7fe0,
+    emissiveIntensity: 0.85,
+  },
+  rug: { color: 0x8a3f4c, roughness: 0.98, metalness: 0.0 },
 };
 
 const MAT_CACHE = {};
@@ -61,7 +86,7 @@ export function createBuilder(opts) {
   opts = opts || {};
   const bins = new Map();
   const colliders = [];
-  const collide = opts.collide !== false;   // stairs are walked *on*, not into
+  const collide = opts.collide !== false; // stairs are walked *on*, not into
 
   function bin(k) {
     if (!bins.has(k)) bins.set(k, []);
@@ -69,7 +94,7 @@ export function createBuilder(opts) {
   }
 
   const B = {
-    box(k, w, h, d, x, y, z, ry) {
+    box(k, w, h, d, x, y, z, ry, solid) {
       if (w <= 0 || h <= 0 || d <= 0) return;
       const g = new THREE.BoxGeometry(w, h, d);
       if (ry) g.rotateY(ry);
@@ -78,16 +103,22 @@ export function createBuilder(opts) {
 
       /* walkable solid: record an AABB for anything a person cannot
          step over (tall enough) and cannot squeeze through (wide) */
-      if (collide && h >= 0.5 && (w >= 0.35 || d >= 0.35)) {
-        let aw = w, ad = d;
+      if (solid !== false && collide && h >= 0.5 && (w >= 0.35 || d >= 0.35)) {
+        let aw = w,
+          ad = d;
         if (ry) {
-          const c = Math.abs(Math.cos(ry)), s = Math.abs(Math.sin(ry));
-          const nw = w * c + d * s, nd = w * s + d * c;
-          aw = nw; ad = nd;
+          const c = Math.abs(Math.cos(ry)),
+            s = Math.abs(Math.sin(ry));
+          const nw = w * c + d * s,
+            nd = w * s + d * c;
+          aw = nw;
+          ad = nd;
         }
         colliders.push({
-          x1: x - aw / 2, z1: z - ad / 2,
-          x2: x + aw / 2, z2: z + ad / 2,
+          x1: x - aw / 2,
+          z1: z - ad / 2,
+          x2: x + aw / 2,
+          z2: z + ad / 2,
         });
       }
     },
@@ -123,11 +154,14 @@ export function createBuilder(opts) {
           geo = list[0];
         } else {
           geo = mergeGeometries(list, false);
-          if (!geo) { console.warn("[furniture] merge failed:", k); continue; }
+          if (!geo) {
+            console.warn("[furniture] merge failed:", k);
+            continue;
+          }
           list.forEach((g) => g.dispose());
         }
         const mesh = new THREE.Mesh(geo, getMat(k));
-        mesh.userData.keepMat = true;      // shared material — never dispose
+        mesh.userData.keepMat = true; // shared material — never dispose
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         group.add(mesh);
@@ -143,7 +177,8 @@ export function createBuilder(opts) {
 /* ---------- placement helper: local offset -> world, rotated ---------- */
 
 function place(B, cx, cz, a) {
-  const c = Math.cos(a), s = Math.sin(a);
+  const c = Math.cos(a),
+    s = Math.sin(a);
   return function (k, w, h, d, lx, ly, lz) {
     const x = cx + lx * c - lz * s;
     const z = cz + lx * s + lz * c;
@@ -157,32 +192,35 @@ function workstation(B, cx, cz, a) {
   const p = place(B, cx, cz, a);
   /* desk — top, modesty panel, end panels, drawer pedestal */
   p("deskTop", 1.46, 0.05, 0.76, 0, 0.735, 0);
-  p("desk", 1.36, 0.42, 0.05, 0, 0.50, -0.33);     // modesty panel
-  p("desk", 0.05, 0.71, 0.72, -0.70, 0.355, 0);     // end panel
-  p("desk", 0.05, 0.71, 0.72, 0.70, 0.355, 0);
-  p("metal", 0.06, 0.06, 0.62, -0.66, 0.03, 0);     // feet
+  p("desk", 1.36, 0.42, 0.05, 0, 0.5, -0.33); // modesty panel
+  p("desk", 0.05, 0.71, 0.72, -0.7, 0.355, 0); // end panel
+  p("desk", 0.05, 0.71, 0.72, 0.7, 0.355, 0);
+  p("metal", 0.06, 0.06, 0.62, -0.66, 0.03, 0); // feet
   p("metal", 0.06, 0.06, 0.62, 0.66, 0.03, 0);
-  p("desk", 0.42, 0.60, 0.58, 0.44, 0.31, 0.02);    // pedestal
-  p("metal", 0.30, 0.02, 0.02, 0.44, 0.42, -0.29);  // drawer pulls
-  p("metal", 0.30, 0.02, 0.02, 0.44, 0.24, -0.29);
-  p("metal", 0.30, 0.02, 0.02, 0.44, 0.12, -0.29);
+  p("desk", 0.42, 0.6, 0.58, 0.44, 0.31, 0.02); // pedestal
+  p("metal", 0.3, 0.02, 0.02, 0.44, 0.42, -0.29); // drawer pulls
+  p("metal", 0.3, 0.02, 0.02, 0.44, 0.24, -0.29);
+  p("metal", 0.3, 0.02, 0.02, 0.44, 0.12, -0.29);
 
-  /* monitor — bezel, panel, stand, base */
+  /* monitor — bezel, panel, stand, base. The screen sits 8.5 mm recessed
+     inside the bezel: sharing the bezel's front plane exactly (the old
+     -0.225 centre with 0.055 depth) z-fought with it at any precision. */
   p("bezel", 0.62, 0.39, 0.045, 0, 1.075, -0.22);
-  p("screen", 0.55, 0.32, 0.055, 0, 1.075, -0.225);
+  p("screen", 0.55, 0.32, 0.04, 0, 1.075, -0.226); // recessed 8.5 mm inside the bezel — sharing its plane z-fought
   p("metal", 0.11, 0.24, 0.05, 0, 0.855, -0.22);
-  p("metal", 0.34, 0.025, 0.20, 0, 0.755, -0.17);
+  p("metal", 0.34, 0.025, 0.2, 0, 0.755, -0.17);
 
   /* input devices */
-  p("bezel", 0.40, 0.022, 0.15, -0.10, 0.772, -0.02);
-  p("bezel", 0.10, 0.022, 0.14, 0.24, 0.772, -0.02);
-  p("white", 0.26, 0.016, 0.06, -0.10, 0.786, -0.02);   // keys
+  p("bezel", 0.4, 0.022, 0.15, -0.1, 0.772, -0.02);
+  p("bezel", 0.1, 0.022, 0.14, 0.24, 0.772, -0.02);
+  p("white", 0.26, 0.016, 0.06, -0.1, 0.786, -0.02); // keys
   /* small stack of paper + mug for life */
-  p("white", 0.20, 0.03, 0.28, -0.52, 0.775, 0.14);
-  p("white", 0.11, 0.12, 0.11, 0.30, 0.815, 0.22);
+  p("white", 0.2, 0.03, 0.28, -0.52, 0.775, 0.14);
+  p("white", 0.11, 0.12, 0.11, 0.3, 0.815, 0.22);
 
   /* chair sits behind the desk, in the same rotated frame */
-  const cc = Math.cos(a), ss = Math.sin(a);
+  const cc = Math.cos(a),
+    ss = Math.sin(a);
   taskChair(B, cx - 0.72 * ss, cz + 0.72 * cc, a);
 }
 
@@ -191,18 +229,18 @@ function taskChair(B, cx, cz, a) {
   /* seat with a cushion, back, armrests, gas lift and 5-star base */
   p("chair", 0.48, 0.09, 0.47, 0, 0.465, 0);
   p("cushion", 0.44, 0.06, 0.43, 0, 0.535, 0);
-  p("chair", 0.46, 0.56, 0.08, 0, 0.80, 0.215);
-  p("cushion", 0.42, 0.48, 0.05, 0, 0.80, 0.165);
-  p("metal", 0.035, 0.055, 0.32, -0.252, 0.685, 0.03);  // slim arm pads
+  p("chair", 0.46, 0.56, 0.08, 0, 0.8, 0.215);
+  p("cushion", 0.42, 0.48, 0.05, 0, 0.8, 0.165);
+  p("metal", 0.035, 0.055, 0.32, -0.252, 0.685, 0.03); // slim arm pads
   p("metal", 0.035, 0.055, 0.32, 0.252, 0.685, 0.03);
-  p("metal", 0.035, 0.14, 0.035, -0.252, 0.60, -0.11);  // arm posts
-  p("metal", 0.035, 0.14, 0.035, 0.252, 0.60, -0.11);
-  p("metal", 0.035, 0.14, 0.035, -0.252, 0.60, 0.17);
-  p("metal", 0.035, 0.14, 0.035, 0.252, 0.60, 0.17);
-  p("metal", 0.09, 0.36, 0.09, 0, 0.27, 0.02);        // gas lift
-  p("metal", 0.30, 0.05, 0.09, 0, 0.06, 0.02);        // star base
-  p("metal", 0.09, 0.05, 0.30, 0, 0.06, 0.02);
-  p("rubber", 0.09, 0.08, 0.09, 0, 0.04, 0.19);       // casters
+  p("metal", 0.035, 0.14, 0.035, -0.252, 0.6, -0.11); // arm posts
+  p("metal", 0.035, 0.14, 0.035, 0.252, 0.6, -0.11);
+  p("metal", 0.035, 0.14, 0.035, -0.252, 0.6, 0.17);
+  p("metal", 0.035, 0.14, 0.035, 0.252, 0.6, 0.17);
+  p("metal", 0.09, 0.36, 0.09, 0, 0.27, 0.02); // gas lift
+  p("metal", 0.3, 0.05, 0.09, 0, 0.06, 0.02); // star base
+  p("metal", 0.09, 0.05, 0.3, 0, 0.06, 0.02);
+  p("rubber", 0.09, 0.08, 0.09, 0, 0.04, 0.19); // casters
   p("rubber", 0.09, 0.08, 0.09, 0, 0.04, -0.15);
   p("rubber", 0.09, 0.08, 0.09, 0.17, 0.04, 0.02);
   p("rubber", 0.09, 0.08, 0.09, -0.17, 0.04, 0.02);
@@ -211,56 +249,56 @@ function taskChair(B, cx, cz, a) {
 function sofa(B, cx, cz, a, len) {
   const p = place(B, cx, cz, a);
   const L = len || 1.9;
-  p("sofa", L, 0.30, 0.88, 0, 0.22, 0);               // frame
-  p("cushion", L - 0.26, 0.16, 0.70, 0, 0.44, 0.04);  // seat cushion
-  p("cushion", L - 0.30, 0.10, 0.62, 0, 0.56, 0.02);  // back cushion
-  p("sofa", L, 0.52, 0.22, 0, 0.52, -0.32);           // back
-  p("sofa", 0.20, 0.44, 0.88, -L / 2 + 0.10, 0.42, 0);
-  p("sofa", 0.20, 0.44, 0.88, L / 2 - 0.10, 0.42, 0);
-  p("woodDark", 0.12, 0.16, 0.12, -L / 2 + 0.22, 0.08, -0.30);  // feet
-  p("woodDark", 0.12, 0.16, 0.12, L / 2 - 0.22, 0.08, -0.30);
-  p("woodDark", 0.12, 0.16, 0.12, -L / 2 + 0.22, 0.08, 0.30);
-  p("woodDark", 0.12, 0.16, 0.12, L / 2 - 0.22, 0.08, 0.30);
+  p("sofa", L, 0.3, 0.88, 0, 0.22, 0); // frame
+  p("cushion", L - 0.26, 0.16, 0.7, 0, 0.44, 0.04); // seat cushion
+  p("cushion", L - 0.3, 0.1, 0.62, 0, 0.56, 0.02); // back cushion
+  p("sofa", L, 0.52, 0.22, 0, 0.52, -0.32); // back
+  p("sofa", 0.2, 0.44, 0.88, -L / 2 + 0.1, 0.42, 0);
+  p("sofa", 0.2, 0.44, 0.88, L / 2 - 0.1, 0.42, 0);
+  p("woodDark", 0.12, 0.16, 0.12, -L / 2 + 0.22, 0.08, -0.3); // feet
+  p("woodDark", 0.12, 0.16, 0.12, L / 2 - 0.22, 0.08, -0.3);
+  p("woodDark", 0.12, 0.16, 0.12, -L / 2 + 0.22, 0.08, 0.3);
+  p("woodDark", 0.12, 0.16, 0.12, L / 2 - 0.22, 0.08, 0.3);
 }
 
 function plant(B, cx, cz) {
-  B.cyl("pot", 0.26, 0.20, 0.40, cx, 0.20, cz, 16);
-  B.cyl("pot", 0.29, 0.29, 0.07, cx, 0.42, cz, 16);   // rim
+  B.cyl("pot", 0.26, 0.2, 0.4, cx, 0.2, cz, 16);
+  B.cyl("pot", 0.29, 0.29, 0.07, cx, 0.42, cz, 16); // rim
   B.cyl("soil", 0.245, 0.245, 0.05, cx, 0.435, cz, 16);
-  B.cyl("woodDark", 0.05, 0.07, 0.34, cx, 0.61, cz, 10);  // trunk
+  B.cyl("woodDark", 0.05, 0.07, 0.34, cx, 0.61, cz, 10); // trunk
   B.sph("plant", 0.46, cx, 1.02, cz);
-  B.sph("plant2", 0.32, cx + 0.26, 1.30, cz - 0.16);
-  B.sph("plant", 0.28, cx - 0.24, 1.24, cz + 0.20);
-  B.sph("plant2", 0.24, cx + 0.06, 1.50, cz + 0.10);
-  B.sph("plant", 0.20, cx - 0.14, 1.52, cz - 0.14);
+  B.sph("plant2", 0.32, cx + 0.26, 1.3, cz - 0.16);
+  B.sph("plant", 0.28, cx - 0.24, 1.24, cz + 0.2);
+  B.sph("plant2", 0.24, cx + 0.06, 1.5, cz + 0.1);
+  B.sph("plant", 0.2, cx - 0.14, 1.52, cz - 0.14);
 }
 
 function serverRack(B, cx, cz, a) {
   const p = place(B, cx, cz, a);
   p("rack", 0.92, 2.05, 1.25, 0, 1.025, 0);
-  p("rackfac", 0.82, 1.92, 0.07, 0, 1.025, -0.635);   // bezel
-  p("rackfac", 0.72, 1.78, 0.03, 0, 1.025, -0.678);   // inner face
+  p("rackfac", 0.82, 1.92, 0.07, 0, 1.025, -0.635); // bezel
+  p("rackfac", 0.72, 1.78, 0.03, 0, 1.025, -0.678); // inner face
   /* rails + server blades */
-  p("metal", 0.05, 1.78, 0.03, -0.355, 1.025, -0.70);
-  p("metal", 0.05, 1.78, 0.03, 0.355, 1.025, -0.70);
+  p("metal", 0.05, 1.78, 0.03, -0.355, 1.025, -0.7);
+  p("metal", 0.05, 1.78, 0.03, 0.355, 1.025, -0.7);
   for (let i = 0; i < 8; i++) {
-    p("rackfac", 0.68, 0.11, 0.02, 0, 0.30 + i * 0.20, -0.702);
-    p("led", 0.05, 0.03, 0.02, -0.29, 0.30 + i * 0.20, -0.716);
+    p("rackfac", 0.68, 0.11, 0.02, 0, 0.3 + i * 0.2, -0.702);
+    p("led", 0.05, 0.03, 0.02, -0.29, 0.3 + i * 0.2, -0.716);
   }
   p("led", 0.52, 0.05, 0.03, 0, 1.92, -0.716);
-  p("led", 0.28, 0.05, 0.03, -0.18, 1.80, -0.716);
-  p("rubber", 0.10, 0.08, 0.10, -0.36, 0.04, -0.50);  // casters
-  p("rubber", 0.10, 0.08, 0.10, 0.36, 0.04, -0.50);
+  p("led", 0.28, 0.05, 0.03, -0.18, 1.8, -0.716);
+  p("rubber", 0.1, 0.08, 0.1, -0.36, 0.04, -0.5); // casters
+  p("rubber", 0.1, 0.08, 0.1, 0.36, 0.04, -0.5);
 }
 
 function netRack(B, cx, cz, a) {
   const p = place(B, cx, cz, a);
-  p("rack", 0.70, 2.00, 0.85, 0, 1.00, 0);
+  p("rack", 0.7, 2.0, 0.85, 0, 1.0, 0);
   p("rackfac", 0.62, 1.88, 0.06, 0, 1.01, -0.435);
   p("metal", 0.04, 1.72, 0.03, -0.275, 1.01, -0.462);
   p("metal", 0.04, 1.72, 0.03, 0.275, 1.01, -0.462);
   for (let i = 0; i < 7; i++) {
-    p("rackfac", 0.56, 0.10, 0.02, 0, 0.32 + i * 0.21, -0.468);
+    p("rackfac", 0.56, 0.1, 0.02, 0, 0.32 + i * 0.21, -0.468);
     p("led", 0.045, 0.028, 0.02, -0.23, 0.32 + i * 0.21, -0.482);
   }
   p("led", 0.42, 0.05, 0.03, 0, 1.86, -0.482);
@@ -275,12 +313,12 @@ function netRack(B, cx, cz, a) {
  *  (0 = face +z, PI = face -z, PI/2 = face +x, -PI/2 = face -x). */
 export function accessPoint(B, x, y, z, a) {
   const p = place(B, x, z, a);
-  p("white", 0.46, 0.30, 0.12, 0, y, 0);                 // body
-  p("part", 0.40, 0.24, 0.02, 0, y, 0.072);              // face plate
-  p("led", 0.055, 0.035, 0.02, -0.12, y - 0.03, 0.086);  // status LEDs
+  p("white", 0.46, 0.3, 0.12, 0, y, 0); // body
+  p("part", 0.4, 0.24, 0.02, 0, y, 0.072); // face plate
+  p("led", 0.055, 0.035, 0.02, -0.12, y - 0.03, 0.086); // status LEDs
   p("led", 0.055, 0.035, 0.02, 0.12, y - 0.03, 0.086);
-  p("metal", 0.03, 0.32, 0.03, -0.15, y + 0.30, -0.02);  // antennas
-  p("metal", 0.03, 0.32, 0.03, 0.15, y + 0.30, -0.02);
+  p("metal", 0.03, 0.32, 0.03, -0.15, y + 0.3, -0.02); // antennas
+  p("metal", 0.03, 0.32, 0.03, 0.15, y + 0.3, -0.02);
 }
 
 /** IP CCTV bullet camera on a wall bracket, aimed into the room.
@@ -288,18 +326,18 @@ export function accessPoint(B, x, y, z, a) {
  *  lens reach out along +z into the room. */
 export function cctvCam(B, x, y, z, a) {
   const p = place(B, x, z, a);
-  p("metal", 0.13, 0.26, 0.05, 0, y + 0.18, 0.02);       // wall plate
-  p("metal", 0.07, 0.07, 0.16, 0, y + 0.18, 0.13);       // arm
-  p("rackfac", 0.16, 0.16, 0.40, 0, y + 0.13, 0.36);     // bullet body
-  p("metal", 0.15, 0.15, 0.06, 0, y + 0.13, 0.585);      // lens hood
-  p("led", 0.12, 0.12, 0.02, 0, y + 0.13, 0.62);         // IR ring
-  p("screen", 0.09, 0.09, 0.03, 0, y + 0.13, 0.628);     // lens
+  p("metal", 0.13, 0.26, 0.05, 0, y + 0.18, 0.02); // wall plate
+  p("metal", 0.07, 0.07, 0.16, 0, y + 0.18, 0.13); // arm
+  p("rackfac", 0.16, 0.16, 0.4, 0, y + 0.13, 0.36); // bullet body
+  p("metal", 0.15, 0.15, 0.06, 0, y + 0.13, 0.585); // lens hood
+  p("led", 0.12, 0.12, 0.02, 0, y + 0.13, 0.62); // IR ring
+  p("screen", 0.09, 0.09, 0.03, 0, y + 0.13, 0.628); // lens
 }
 
 function roundTable(B, cx, cz, r, chairs, faceOut) {
   B.cyl("wood", r, r, 0.06, cx, 0.745, cz, 24);
-  B.cyl("woodDark", r - 0.04, r - 0.04, 0.07, cx, 0.695, cz, 24);  // apron
-  B.cyl("metal", 0.10, 0.16, 0.62, cx, 0.385, cz, 14);
+  B.cyl("woodDark", r - 0.04, r - 0.04, 0.07, cx, 0.695, cz, 24); // apron
+  B.cyl("metal", 0.1, 0.16, 0.62, cx, 0.385, cz, 14);
   B.cyl("metal", 0.36, 0.36, 0.05, cx, 0.045, cz, 18);
   const n = chairs || 4;
   for (let i = 0; i < n; i++) {
@@ -317,12 +355,24 @@ function whiteboard(B, rect, side, width, keep) {
   const w = Math.min(width || 3.4, (rect.x2 - rect.x1) * 0.6);
   /* never board over a doorway */
   const half = w / 2 + 0.15;
-  const probe = side === "n" ? { x: cx, z: rect.z1 + 0.2 }
-    : side === "s" ? { x: cx, z: rect.z2 - 0.2 }
-    : side === "w" ? { x: rect.x1 + 0.2, z: cz }
-    : { x: rect.x2 - 0.2, z: cz };
-  if (!free(probe.x, probe.z, side === "n" || side === "s" ? half : 0.15,
-            side === "n" || side === "s" ? 0.15 : half, keep)) return;
+  const probe =
+    side === "n"
+      ? { x: cx, z: rect.z1 + 0.2 }
+      : side === "s"
+        ? { x: cx, z: rect.z2 - 0.2 }
+        : side === "w"
+          ? { x: rect.x1 + 0.2, z: cz }
+          : { x: rect.x2 - 0.2, z: cz };
+  if (
+    !free(
+      probe.x,
+      probe.z,
+      side === "n" || side === "s" ? half : 0.15,
+      side === "n" || side === "s" ? 0.15 : half,
+      keep,
+    )
+  )
+    return;
 
   /* frame, board, pen tray */
   const fx = side === "n" || side === "s" ? w + 0.09 : 0.09;
@@ -333,10 +383,17 @@ function whiteboard(B, rect, side, width, keep) {
   const ox = side === "w" ? rect.x1 + off : side === "e" ? rect.x2 - off : cx;
   const oz = side === "n" ? rect.z1 + off : side === "s" ? rect.z2 - off : cz;
   B.box("metal", fx, 1.22, fz, ox, 1.56, oz, 0);
-  B.box("white", bx, 1.10, bz, ox, 1.56, oz, 0);
-  B.box("metal", side === "n" || side === "s" ? w * 0.5 : 0.10,
-        0.05, side === "n" || side === "s" ? 0.10 : w * 0.5,
-        ox, 0.98, side === "n" ? oz + 0.10 : side === "s" ? oz - 0.10 : oz, 0);
+  B.box("white", bx, 1.1, bz, ox, 1.56, oz, 0);
+  B.box(
+    "metal",
+    side === "n" || side === "s" ? w * 0.5 : 0.1,
+    0.05,
+    side === "n" || side === "s" ? 0.1 : w * 0.5,
+    ox,
+    0.98,
+    side === "n" ? oz + 0.1 : side === "s" ? oz - 0.1 : oz,
+    0,
+  );
 }
 
 /* ---------- layout algorithms ---------- */
@@ -350,10 +407,12 @@ function fillWorkstations(B, rect, n, opt) {
   opt = opt || {};
   const keep = opt.keep;
   const r = inset(rect, opt.pad != null ? opt.pad : 1.3);
-  const W = r.x2 - r.x1, D = r.z2 - r.z1;
+  const W = r.x2 - r.x1,
+    D = r.z2 - r.z1;
   if (W < 2.4 || D < 2.4 || n <= 0) return;
 
-  const cellW = 1.85, cellD = 2.15;
+  const cellW = 1.85,
+    cellD = 2.15;
   let cols = Math.max(1, Math.min(n, Math.floor(W / cellW)));
   let rows = Math.ceil(n / cols);
   if (rows * cellD > D) {
@@ -371,7 +430,10 @@ function fillWorkstations(B, rect, n, opt) {
     const cz = zStart + pitchZ * (row + 0.5);
     for (let c = 0; c < cols && i < n; c++) {
       const cx = r.x1 + pitchX * (c + 0.5);
-      if (free(cx, cz, 0.8, 0.9, keep)) { workstation(B, cx, cz, face); i++; }
+      if (free(cx, cz, 0.8, 0.9, keep)) {
+        workstation(B, cx, cz, face);
+        i++;
+      }
     }
   }
 }
@@ -381,14 +443,18 @@ function fillOffices(B, rect, n, opt) {
   opt = opt || {};
   const keep = opt.keep;
   const r = inset(rect, 1.1);
-  const W = r.x2 - r.x1, D = r.z2 - r.z1;
+  const W = r.x2 - r.x1,
+    D = r.z2 - r.z1;
   if (W < 3 || D < 3 || n <= 0) return;
 
   const corridor = Math.min(3.2, D * 0.26);
   const bandD = D - corridor;
   let perRow = Math.max(1, Math.floor(W / 3.4));
   let rows = Math.ceil(n / perRow);
-  while (rows * 3.7 > bandD && perRow < n) { perRow++; rows = Math.ceil(n / perRow); }
+  while (rows * 3.7 > bandD && perRow < n) {
+    perRow++;
+    rows = Math.ceil(n / perRow);
+  }
   perRow = Math.min(perRow, n);
   rows = Math.ceil(n / perRow);
 
@@ -407,31 +473,74 @@ function fillOffices(B, rect, n, opt) {
       workstation(B, cx, cz, face);
       i++;
       if (c > 0) {
-        B.box("part", 0.09, 1.45, Math.min(pitchZ - 0.4, 2.4),
-          r.x1 + pitchX * c, 0.725, cz);
+        const pd = Math.min(pitchZ - 0.4, 2.4);
+        /* never let a desk partition land in a keep-out zone */
+        if (free(r.x1 + pitchX * c, cz, 0.05, pd / 2, keep)) {
+          B.box("part", 0.09, 1.45, pd, r.x1 + pitchX * c, 0.725, cz);
+        }
       }
     }
     if (row > 0) {
-      B.box("part", W, 1.45, 0.09, (r.x1 + r.x2) / 2, 0.725, zTop + pitchZ * row);
+      /* the row partition must never cross a keep-out zone (stair cores,
+         doorway approaches) — draw it in segments between them */
+      partitionRun(B, r.x1, r.x2, zTop + pitchZ * row, keep);
     }
+  }
+}
+
+/** A partition run along x at z, drawn in segments so it never crosses a
+ *  keep-out box the line passes through (stair core, doorway approach).
+ *  Same cut-and-fill idea as the doorway cutting in app.js walls. */
+function partitionRun(B, x1, x2, z, keep) {
+  const cuts = [];
+  (keep || []).forEach(function (k) {
+    if (z >= k.z1 - 0.05 && z <= k.z2 + 0.05 && k.x2 > x1 && k.x1 < x2) {
+      cuts.push([Math.max(k.x1, x1), Math.min(k.x2, x2)]);
+    }
+  });
+  cuts.sort(function (a, b) {
+    return a[0] - b[0];
+  });
+  let cur = x1;
+  cuts.forEach(function (c) {
+    if (c[0] - cur > 0.3) {
+      B.box("part", c[0] - cur, 1.45, 0.09, (cur + c[0]) / 2, 0.725, z);
+    }
+    cur = Math.max(cur, c[1]);
+  });
+  if (x2 - cur > 0.3) {
+    B.box("part", x2 - cur, 1.45, 0.09, (cur + x2) / 2, 0.725, z);
   }
 }
 
 /** Seminar / lecture room: screen on the north wall, chairs in rows. */
 function fillSeminar(B, rect, n, keep) {
   const r = inset(rect, 1.4);
-  const W = r.x2 - r.x1, D = r.z2 - r.z1;
+  const W = r.x2 - r.x1,
+    D = r.z2 - r.z1;
   if (W < 4 || D < 4 || n <= 0) return;
 
   // presentation screen
   const sw = Math.min(5.2, W * 0.55);
   B.box("board", sw, 2.0, 0.12, (r.x1 + r.x2) / 2, 1.75, r.z1 + 0.14, 0);
-  B.box("desk", Math.min(2.2, W * 0.3), 0.76, 0.62, (r.x1 + r.x2) / 2, 0.38, r.z1 + 1.5, 0);
+  B.box(
+    "desk",
+    Math.min(2.2, W * 0.3),
+    0.76,
+    0.62,
+    (r.x1 + r.x2) / 2,
+    0.38,
+    r.z1 + 1.5,
+    0,
+  );
 
   const seatD = D - 2.6;
   let cols = Math.max(1, Math.min(n, Math.floor(W / 1.05)));
   let rows = Math.ceil(n / cols);
-  while (rows * 1.15 > seatD && cols < n) { cols++; rows = Math.ceil(n / cols); }
+  while (rows * 1.15 > seatD && cols < n) {
+    cols++;
+    rows = Math.ceil(n / cols);
+  }
   cols = Math.min(cols, n);
   rows = Math.ceil(n / cols);
 
@@ -451,9 +560,11 @@ function fillSeminar(B, rect, n, keep) {
 /** Boardroom: oval-ish table with chairs all round. */
 function fillConference(B, rect, n, keep) {
   const r = inset(rect, 1.6);
-  const W = r.x2 - r.x1, D = r.z2 - r.z1;
+  const W = r.x2 - r.x1,
+    D = r.z2 - r.z1;
   if (W < 4 || D < 4) return;
-  const cx = (r.x1 + r.x2) / 2, cz = (r.z1 + r.z2) / 2;
+  const cx = (r.x1 + r.x2) / 2,
+    cz = (r.z1 + r.z2) / 2;
 
   const tw = Math.min(W * 0.62, 5.6);
   const td = Math.min(D * 0.34, 2.0);
@@ -467,17 +578,22 @@ function fillConference(B, rect, n, keep) {
   for (let i = 0; i < perSide; i++) {
     const t = perSide === 1 ? 0.5 : i / (perSide - 1);
     const x = cx - along / 2 + along * t;
-    if (free(x, cz - td / 2 - 0.62, 0.3, 0.3, keep)) taskChair(B, x, cz - td / 2 - 0.62, 0);
-    if (free(x, cz + td / 2 + 0.62, 0.3, 0.3, keep)) taskChair(B, x, cz + td / 2 + 0.62, Math.PI);
+    if (free(x, cz - td / 2 - 0.62, 0.3, 0.3, keep))
+      taskChair(B, x, cz - td / 2 - 0.62, 0);
+    if (free(x, cz + td / 2 + 0.62, 0.3, 0.3, keep))
+      taskChair(B, x, cz + td / 2 + 0.62, Math.PI);
   }
-  if (free(cx - tw / 2 - 0.62, cz, 0.3, 0.3, keep)) taskChair(B, cx - tw / 2 - 0.62, cz, Math.PI / 2);
-  if (free(cx + tw / 2 + 0.62, cz, 0.3, 0.3, keep)) taskChair(B, cx + tw / 2 + 0.62, cz, -Math.PI / 2);
+  if (free(cx - tw / 2 - 0.62, cz, 0.3, 0.3, keep))
+    taskChair(B, cx - tw / 2 - 0.62, cz, Math.PI / 2);
+  if (free(cx + tw / 2 + 0.62, cz, 0.3, 0.3, keep))
+    taskChair(B, cx + tw / 2 + 0.62, cz, -Math.PI / 2);
 }
 
 /** Row of racks along the room, wrapped to fit. */
 function fillRacks(B, rect, n, kind, keep) {
   const r = inset(rect, 1.0);
-  const W = r.x2 - r.x1, D = r.z2 - r.z1;
+  const W = r.x2 - r.x1,
+    D = r.z2 - r.z1;
   if (W < 2 || D < 2 || n <= 0) return;
   const along = W >= D ? "x" : "z";
   const body = kind === "net" ? 0.78 : 1.0;
@@ -489,15 +605,17 @@ function fillRacks(B, rect, n, kind, keep) {
   const pitch = span / perRun;
 
   for (let run = 0; run < runs; run++) {
-    const off = along === "x"
-      ? r.z1 + (D / runs) * (run + 0.5)
-      : r.x1 + (W / runs) * (run + 0.5);
+    const off =
+      along === "x"
+        ? r.z1 + (D / runs) * (run + 0.5)
+        : r.x1 + (W / runs) * (run + 0.5);
     for (let k = 0; k < perRun; k++) {
       const t = pitch * (k + 0.5);
       if (along === "x") {
         const cx = r.x1 + t;
         if (!free(cx, off, 0.6, 0.7, keep)) continue;
-        if (kind === "net") netRack(B, cx, off, 0); else serverRack(B, cx, off, 0);
+        if (kind === "net") netRack(B, cx, off, 0);
+        else serverRack(B, cx, off, 0);
       } else {
         const cz = r.z1 + t;
         if (!free(off, cz, 0.6, 0.7, keep)) continue;
@@ -514,7 +632,13 @@ function blocked(x, z, keep) {
   if (!keep) return false;
   for (let i = 0; i < keep.length; i++) {
     const k = keep[i];
-    if (x >= k.x1 - 0.5 && x <= k.x2 + 0.5 && z >= k.z1 - 0.5 && z <= k.z2 + 0.5) return true;
+    if (
+      x >= k.x1 - 0.5 &&
+      x <= k.x2 + 0.5 &&
+      z >= k.z1 - 0.5 &&
+      z <= k.z2 + 0.5
+    )
+      return true;
   }
   return false;
 }
@@ -522,15 +646,20 @@ function blocked(x, z, keep) {
 /** true when a footprint centred at (x,z) with half-size (hw,hd) is clear */
 function free(x, z, hw, hd, keep) {
   if (!keep || !keep.length) return true;
-  return !blocked(x, z, keep) &&
-    !blocked(x - hw, z - hd, keep) && !blocked(x + hw, z - hd, keep) &&
-    !blocked(x - hw, z + hd, keep) && !blocked(x + hw, z + hd, keep);
+  return (
+    !blocked(x, z, keep) &&
+    !blocked(x - hw, z - hd, keep) &&
+    !blocked(x + hw, z - hd, keep) &&
+    !blocked(x - hw, z + hd, keep) &&
+    !blocked(x + hw, z + hd, keep)
+  );
 }
 
 /** Backstage / preparation space: storage cabinets + long staging tables. */
 function fillStorage(B, rect, keep) {
   const r = inset(rect, 1.0);
-  const W = r.x2 - r.x1, D = r.z2 - r.z1;
+  const W = r.x2 - r.x1,
+    D = r.z2 - r.z1;
   if (W < 2 || D < 2) return;
 
   /* storage cabinets along the east wall */
@@ -553,8 +682,10 @@ function fillStorage(B, rect, keep) {
     B.box("metal", 2.1, 0.62, 0.55, cx, 0.31, cz, 0);
     /* a couple of chairs behind each table */
     if (free(cx, cz + 1.1, 0.3, 0.3, keep)) taskChair(B, cx, cz + 1.1, Math.PI);
-    if (free(cx - 0.7, cz + 1.1, 0.3, 0.3, keep)) taskChair(B, cx - 0.7, cz + 1.1, Math.PI);
-    if (free(cx + 0.7, cz + 1.1, 0.3, 0.3, keep)) taskChair(B, cx + 0.7, cz + 1.1, Math.PI);
+    if (free(cx - 0.7, cz + 1.1, 0.3, 0.3, keep))
+      taskChair(B, cx - 0.7, cz + 1.1, Math.PI);
+    if (free(cx + 0.7, cz + 1.1, 0.3, 0.3, keep))
+      taskChair(B, cx + 0.7, cz + 1.1, Math.PI);
   }
 
   /* spare stacked chairs along the west side */
@@ -576,7 +707,11 @@ export function furnishRoom(B, room, rect, keep) {
   switch (f.kind) {
     case "lab":
       whiteboard(B, rect, "n", 4.2, keep);
-      fillWorkstations(B, rect, f.count || room.pcs || 20, { face: 0, pad: 1.5, keep: keep });
+      fillWorkstations(B, rect, f.count || room.pcs || 20, {
+        face: 0,
+        pad: 1.5,
+        keep: keep,
+      });
       break;
 
     case "office":
@@ -608,14 +743,41 @@ export function furnishRoom(B, room, rect, keep) {
       // operator desks facing the north video wall
       const split = rect.z1 + (rect.z2 - rect.z1) * 0.46;
       const deskZone = { x1: rect.x1, z1: split, x2: rect.x2, z2: rect.z2 };
-      fillWorkstations(B, deskZone, f.count || 6, { face: 0, pad: 1.6, keep: keep });
+      fillWorkstations(B, deskZone, f.count || 6, {
+        face: 0,
+        pad: 1.6,
+        keep: keep,
+      });
       // rack bank on the west side of the north zone
-      const rackZone = { x1: rect.x1, z1: rect.z1, x2: rect.x1 + (rect.x2 - rect.x1) * 0.55, z2: split };
+      const rackZone = {
+        x1: rect.x1,
+        z1: rect.z1,
+        x2: rect.x1 + (rect.x2 - rect.x1) * 0.55,
+        z2: split,
+      };
       fillRacks(B, rackZone, f.racks || 4, "server", keep);
       // video wall
       const bw = Math.min(7.5, (rect.x2 - rect.x1) * 0.62);
-      B.box("board", bw, 2.4, 0.16, (rect.x1 + rect.x2) / 2, 1.85, rect.z1 + 0.18, 0);
-      B.box("rack", bw + 0.4, 0.35, 0.30, (rect.x1 + rect.x2) / 2, 0.30, rect.z1 + 0.24, 0);
+      B.box(
+        "board",
+        bw,
+        2.4,
+        0.16,
+        (rect.x1 + rect.x2) / 2,
+        1.85,
+        rect.z1 + 0.18,
+        0,
+      );
+      B.box(
+        "rack",
+        bw + 0.4,
+        0.35,
+        0.3,
+        (rect.x1 + rect.x2) / 2,
+        0.3,
+        rect.z1 + 0.24,
+        0,
+      );
       break;
     }
 
@@ -623,49 +785,59 @@ export function furnishRoom(B, room, rect, keep) {
       /* straight reception counter, faced with a wood front and a
          raised transaction top — no L-bend */
       const cx = rect.x1 + (rect.x2 - rect.x1) * 0.46;
-      const cz = rect.z1 + (rect.z2 - rect.z1) * 0.30;
+      const cz = rect.z1 + (rect.z2 - rect.z1) * 0.3;
       if (free(cx, cz, 2.4, 1.1, keep)) {
         B.box("woodDark", 3.6, 1.06, 0.78, cx, 0.53, cz, 0);
-        B.box("deskTop", 3.78, 0.07, 0.94, cx, 1.095, cz, 0);   // top
-        B.box("deskTop", 3.78, 0.06, 0.26, cx, 1.30, cz - 0.31, 0); // raised lip
-        B.box("metal", 0.07, 0.06, 0.60, cx - 1.55, 1.145, cz, 0);   // feet
-        B.box("metal", 0.07, 0.06, 0.60, cx + 1.55, 1.145, cz, 0);
+        B.box("deskTop", 3.78, 0.07, 0.94, cx, 1.095, cz, 0); // top
+        B.box("deskTop", 3.78, 0.06, 0.26, cx, 1.3, cz - 0.31, 0); // raised lip
+        B.box("metal", 0.07, 0.06, 0.6, cx - 1.55, 1.145, cz, 0); // feet
+        B.box("metal", 0.07, 0.06, 0.6, cx + 1.55, 1.145, cz, 0);
         /* receptionist side */
-        B.box("screen", 1.02, 0.58, 0.06, cx + 0.55, 1.46, cz + 0.20, 0);
+        B.box("screen", 1.02, 0.58, 0.06, cx + 0.55, 1.46, cz + 0.2, 0);
         B.box("bezel", 1.12, 0.66, 0.05, cx + 0.55, 1.46, cz + 0.245, 0);
-        B.box("metal", 0.10, 0.22, 0.05, cx + 0.55, 1.20, cz + 0.24, 0);
+        B.box("metal", 0.1, 0.22, 0.05, cx + 0.55, 1.2, cz + 0.24, 0);
         B.box("bezel", 0.38, 0.022, 0.15, cx + 0.05, 1.14, cz + 0.16, 0);
-        B.box("white", 0.20, 0.03, 0.28, cx - 0.55, 1.145, cz + 0.12, 0);
+        B.box("white", 0.2, 0.03, 0.28, cx - 0.55, 1.145, cz + 0.12, 0);
         taskChair(B, cx + 0.55, cz + 1.15, 0);
       }
 
-      /* entrance portal on the south wall: glass leaves, frame, sign */
+      /* entrance portal on the south wall: glass leaves, frame, sign.
+         The pieces in the doorway plane (leaves, mullion, pulls) are the
+         door's own visual — they draw but never collide, so the walker
+         can always come in through the declared entrance. */
       const ex = rect.x1 + (rect.x2 - rect.x1) * 0.5;
       const ez = rect.z2 - 0.12;
-      B.box("sign", 5.6, 0.28, 0.22, ex, 2.52, ez, 0);          // header beam
-      B.box("signLit", 3.2, 0.20, 0.08, ex, 2.52, ez - 0.13, 0); // lit sign band
-      B.box("metal", 0.14, 2.30, 0.20, ex - 2.72, 1.45, ez, 0);  // jambs
-      B.box("metal", 0.14, 2.30, 0.20, ex + 2.72, 1.45, ez, 0);
-      B.box("metal", 0.14, 2.30, 0.16, ex, 1.45, ez, 0);         // mullion
-      B.box("glass", 2.55, 2.15, 0.05, ex - 1.36, 1.42, ez, 0);  // leaves
-      B.box("glass", 2.55, 2.15, 0.05, ex + 1.36, 1.42, ez, 0);
-      B.box("metal", 0.06, 0.95, 0.10, ex - 0.18, 1.15, ez - 0.10, 0);  // pulls
-      B.box("metal", 0.06, 0.95, 0.10, ex + 0.18, 1.15, ez - 0.10, 0);
-      B.box("rug", 4.6, 0.025, 1.5, ex, 0.32, ez + 1.05, 0);  // entrance mat
+      B.box("sign", 5.6, 0.28, 0.22, ex, 2.52, ez, 0); // header beam
+      B.box("signLit", 3.2, 0.2, 0.08, ex, 2.52, ez - 0.13, 0); // lit sign band
+      B.box("metal", 0.14, 2.3, 0.2, ex - 2.72, 1.45, ez, 0); // jambs
+      B.box("metal", 0.14, 2.3, 0.2, ex + 2.72, 1.45, ez, 0);
+      B.box("metal", 0.14, 2.3, 0.16, ex, 1.45, ez, 0, false); // mullion
+      B.box("glass", 2.55, 2.15, 0.05, ex - 1.36, 1.42, ez, 0, false); // leaves
+      B.box("glass", 2.55, 2.15, 0.05, ex + 1.36, 1.42, ez, 0, false);
+      B.box("metal", 0.06, 0.95, 0.1, ex - 0.18, 1.15, ez - 0.1, 0, false); // pulls
+      B.box("metal", 0.06, 0.95, 0.1, ex + 0.18, 1.15, ez - 0.1, 0, false);
+      B.box("rug", 4.6, 0.025, 1.5, ex, 0.32, ez + 1.05, 0); // entrance mat
 
       /* waiting area */
-      if (free(rect.x1 + 3.2, rect.z2 - 3.0, 1.5, 0.8, keep)) sofa(B, rect.x1 + 3.2, rect.z2 - 3.0, Math.PI, 2.4);
-      if (free(rect.x1 + 3.2, rect.z2 - 5.8, 1.5, 0.8, keep)) sofa(B, rect.x1 + 3.2, rect.z2 - 5.8, Math.PI, 2.4);
-      if (free(rect.x2 - 3.4, rect.z2 - 3.6, 1.4, 1.4, keep)) roundTable(B, rect.x2 - 3.4, rect.z2 - 3.6, 0.6, 3, false);
-      if (free(rect.x1 + 1.5, rect.z1 + 1.8, 0.6, 0.6, keep)) plant(B, rect.x1 + 1.5, rect.z1 + 1.8);
-      if (free(rect.x2 - 1.5, rect.z1 + 1.8, 0.6, 0.6, keep)) plant(B, rect.x2 - 1.5, rect.z1 + 1.8);
-      if (free(rect.x2 - 1.7, rect.z2 - 1.8, 0.6, 0.6, keep)) plant(B, rect.x2 - 1.7, rect.z2 - 1.8);
+      if (free(rect.x1 + 3.2, rect.z2 - 3.0, 1.5, 0.8, keep))
+        sofa(B, rect.x1 + 3.2, rect.z2 - 3.0, Math.PI, 2.4);
+      if (free(rect.x1 + 3.2, rect.z2 - 5.8, 1.5, 0.8, keep))
+        sofa(B, rect.x1 + 3.2, rect.z2 - 5.8, Math.PI, 2.4);
+      if (free(rect.x2 - 3.4, rect.z2 - 3.6, 1.4, 1.4, keep))
+        roundTable(B, rect.x2 - 3.4, rect.z2 - 3.6, 0.6, 3, false);
+      if (free(rect.x1 + 1.5, rect.z1 + 1.8, 0.6, 0.6, keep))
+        plant(B, rect.x1 + 1.5, rect.z1 + 1.8);
+      if (free(rect.x2 - 1.5, rect.z1 + 1.8, 0.6, 0.6, keep))
+        plant(B, rect.x2 - 1.5, rect.z1 + 1.8);
+      if (free(rect.x2 - 1.7, rect.z2 - 1.8, 0.6, 0.6, keep))
+        plant(B, rect.x2 - 1.7, rect.z2 - 1.8);
       break;
     }
 
     case "lobby": {
       // feature seating groups across the open atrium
-      const w = rect.x2 - rect.x1, d = rect.z2 - rect.z1;
+      const w = rect.x2 - rect.x1,
+        d = rect.z2 - rect.z1;
       const cols = Math.max(2, Math.floor(w / 7));
       const rows = Math.max(2, Math.floor(d / 8));
       let k = 0;
@@ -675,20 +847,30 @@ export function furnishRoom(B, room, rect, keep) {
           const cz = rect.z1 + (d / rows) * (j + 0.5);
           if (!free(cx, cz, 2.4, 2.4, keep)) continue;
           if (k % 3 === 0) roundTable(B, cx, cz, 0.62, 4, false);
-          else if (k % 3 === 1) { sofa(B, cx, cz, 0, 2.2); sofa(B, cx, cz + 2.0, Math.PI, 2.2); }
-          else { sofa(B, cx, cz, Math.PI / 2, 2.0); plant(B, cx + 2.0, cz); }
+          else if (k % 3 === 1) {
+            sofa(B, cx, cz, 0, 2.2);
+            sofa(B, cx, cz + 2.0, Math.PI, 2.2);
+          } else {
+            sofa(B, cx, cz, Math.PI / 2, 2.0);
+            plant(B, cx + 2.0, cz);
+          }
         }
       }
       const corners = [
-        [rect.x1 + 1.5, rect.z1 + 1.5], [rect.x2 - 1.5, rect.z1 + 1.5],
-        [rect.x1 + 1.5, rect.z2 - 1.5], [rect.x2 - 1.5, rect.z2 - 1.5],
+        [rect.x1 + 1.5, rect.z1 + 1.5],
+        [rect.x2 - 1.5, rect.z1 + 1.5],
+        [rect.x1 + 1.5, rect.z2 - 1.5],
+        [rect.x2 - 1.5, rect.z2 - 1.5],
       ];
-      corners.forEach((p) => { if (free(p[0], p[1], 0.6, 0.6, keep)) plant(B, p[0], p[1]); });
+      corners.forEach((p) => {
+        if (free(p[0], p[1], 0.6, 0.6, keep)) plant(B, p[0], p[1]);
+      });
       break;
     }
 
     case "collab": {
-      const w = rect.x2 - rect.x1, d = rect.z2 - rect.z1;
+      const w = rect.x2 - rect.x1,
+        d = rect.z2 - rect.z1;
       const cols = Math.max(1, Math.floor(w / 5.2));
       const rows = Math.max(1, Math.floor(d / 5.4));
       let k = 0;
@@ -698,10 +880,14 @@ export function furnishRoom(B, room, rect, keep) {
           const cz = rect.z1 + (d / rows) * (j + 0.5);
           if (!free(cx, cz, 2.2, 2.2, keep)) continue;
           if (k % 2 === 0) roundTable(B, cx, cz, 0.68, 5, false);
-          else { sofa(B, cx, cz, 0, 2.1); sofa(B, cx, cz + 1.9, Math.PI, 2.1); }
+          else {
+            sofa(B, cx, cz, 0, 2.1);
+            sofa(B, cx, cz + 1.9, Math.PI, 2.1);
+          }
         }
       }
-      if (free(rect.x2 - 1.4, rect.z2 - 1.4, 0.6, 0.6, keep)) plant(B, rect.x2 - 1.4, rect.z2 - 1.4);
+      if (free(rect.x2 - 1.4, rect.z2 - 1.4, 0.6, 0.6, keep))
+        plant(B, rect.x2 - 1.4, rect.z2 - 1.4);
       break;
     }
 
@@ -739,16 +925,28 @@ export function stairLayout(rect) {
   const zLand0 = zTop + runDepth;
   const zLand1 = zLand0 + landD;
 
-  const cxL = cx - totalW / 2 + flightW / 2;   // west flight
-  const cxR = cx + totalW / 2 - flightW / 2;   // east flight
+  const cxL = cx - totalW / 2 + flightW / 2; // west flight
+  const cxR = cx + totalW / 2 - flightW / 2; // east flight
 
   return {
-    cw: cw, cd: cd, cx: cx, cz: cz,
-    steps: steps, rise: rise, run: run,
-    runDepth: runDepth, landD: landD, totalD: totalD, totalW: totalW,
-    flightW: flightW, landH: rise * steps,
-    zTop: zTop, zLand0: zLand0, zLand1: zLand1,
-    cxL: cxL, cxR: cxR,
+    cw: cw,
+    cd: cd,
+    cx: cx,
+    cz: cz,
+    steps: steps,
+    rise: rise,
+    run: run,
+    runDepth: runDepth,
+    landD: landD,
+    totalD: totalD,
+    totalW: totalW,
+    flightW: flightW,
+    landH: rise * steps,
+    zTop: zTop,
+    zLand0: zLand0,
+    zLand1: zLand1,
+    cxL: cxL,
+    cxR: cxR,
     /* foot of the first flight and head of the second — these are the
        two places a walker reaches and can change storey from */
     bottom: { x: cxL, z: zTop + run * 0.6 },
@@ -762,17 +960,27 @@ export function stairLayout(rect) {
       const w2 = flightW / 2 + 0.12;
       if (Math.abs(x - cxL) <= w2) {
         if (z >= zTop - 0.25 && z <= zLand0 + 0.3) {
-          const t = Math.min(1, Math.max(0, (z - zTop) / Math.max(runDepth, 0.001)));
+          const t = Math.min(
+            1,
+            Math.max(0, (z - zTop) / Math.max(runDepth, 0.001)),
+          );
           return 0.3 + landH * t;
         }
       }
-      if (z >= zLand0 - 0.3 && z <= zLand1 + 0.3 && Math.abs(x - cx) <= totalW / 2 + 0.12) {
+      if (
+        z >= zLand0 - 0.3 &&
+        z <= zLand1 + 0.3 &&
+        Math.abs(x - cx) <= totalW / 2 + 0.12
+      ) {
         return 0.3 + landH;
       }
       if (Math.abs(x - cxR) <= w2) {
         const lo = zLand1 - runDepth - 0.3;
         if (z >= lo && z <= zLand1 + 0.3) {
-          const t = Math.min(1, Math.max(0, (zLand1 - z) / Math.max(runDepth, 0.001)));
+          const t = Math.min(
+            1,
+            Math.max(0, (zLand1 - z) / Math.max(runDepth, 0.001)),
+          );
           return 0.3 + landH + landH * t;
         }
       }
@@ -792,10 +1000,17 @@ export function buildStair(B, rect) {
   if (L.cw < 2 || L.cd < 2) return;
 
   const pad = 0.34;
-  const totalD = L.totalD, totalW = L.totalW;
-  const zTop = L.zTop, zLand0 = L.zLand0, zLand1 = L.zLand1;
-  const cxL = L.cxL, cxR = L.cxR, cx = L.cx;
-  const steps = L.steps, rise = L.rise, run = L.run;
+  const totalD = L.totalD,
+    totalW = L.totalW;
+  const zTop = L.zTop,
+    zLand0 = L.zLand0,
+    zLand1 = L.zLand1;
+  const cxL = L.cxL,
+    cxR = L.cxR,
+    cx = L.cx;
+  const steps = L.steps,
+    rise = L.rise,
+    run = L.run;
   const landD = L.landD;
 
   /* flight 1 — climbs toward +z on the west side */
@@ -806,7 +1021,16 @@ export function buildStair(B, rect) {
   }
   /* half-landing spanning both flights */
   const landH = rise * steps;
-  B.box("stair", totalW, landH, landD, cx, 0.3 + landH / 2, (zLand0 + zLand1) / 2, 0);
+  B.box(
+    "stair",
+    totalW,
+    landH,
+    landD,
+    cx,
+    0.3 + landH / 2,
+    (zLand0 + zLand1) / 2,
+    0,
+  );
   /* flight 2 — climbs back toward -z on the east side */
   for (let i = 0; i < steps; i++) {
     const h = rise * (steps + i + 1);
@@ -819,6 +1043,24 @@ export function buildStair(B, rect) {
   const railZ1 = zLand1 - 0.2;
   const railD = Math.max(0.4, railZ1 - railZ0);
   const railMid = (railZ0 + railZ1) / 2;
-  B.box("metal", 0.05, 0.95, railD, cxL + L.flightW / 2 + 0.03, railTop - 0.48, railMid, 0);
-  B.box("metal", 0.05, 0.95, railD, cxR - L.flightW / 2 - 0.03, railTop - 0.48, railMid, 0);
+  B.box(
+    "metal",
+    0.05,
+    0.95,
+    railD,
+    cxL + L.flightW / 2 + 0.03,
+    railTop - 0.48,
+    railMid,
+    0,
+  );
+  B.box(
+    "metal",
+    0.05,
+    0.95,
+    railD,
+    cxR - L.flightW / 2 - 0.03,
+    railTop - 0.48,
+    railMid,
+    0,
+  );
 }
