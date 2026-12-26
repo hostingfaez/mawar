@@ -202,11 +202,9 @@ function workstation(B, cx, cz, a) {
   p("metal", 0.3, 0.02, 0.02, 0.44, 0.24, -0.29);
   p("metal", 0.3, 0.02, 0.02, 0.44, 0.12, -0.29);
 
-  /* monitor — bezel, panel, stand, base. The screen sits 8.5 mm recessed
-     inside the bezel: sharing the bezel's front plane exactly (the old
-     -0.225 centre with 0.055 depth) z-fought with it at any precision. */
+  /* monitor — bezel, panel, stand, base */
   p("bezel", 0.62, 0.39, 0.045, 0, 1.075, -0.22);
-  p("screen", 0.55, 0.32, 0.04, 0, 1.075, -0.226); // recessed 8.5 mm inside the bezel — sharing its plane z-fought
+  p("screen", 0.55, 0.32, 0.04, 0, 1.075, -0.212); // display faces the chair (+z): 5.5 mm proud of the bezel, never coplanar with it
   p("metal", 0.11, 0.24, 0.05, 0, 0.855, -0.22);
   p("metal", 0.34, 0.025, 0.2, 0, 0.755, -0.17);
 

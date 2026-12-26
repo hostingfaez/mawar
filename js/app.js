@@ -1069,6 +1069,7 @@ function buildFloor(floor) {
   const roomRects = [];
   const stairTriggers = [];
   const stairSurfaces = [];
+  const landingSpecs = [];
 
   /* furniture must never sit in a doorway — turn each opening into a
      small keep-out box before laying the room out */
@@ -1136,12 +1137,18 @@ function buildFloor(floor) {
     /* a room that *is* a stair core still needs a storey trigger */
     if (room.furn && room.furn.kind === "stair") {
       const L = stairLayout(rect);
-      stairTriggers.push({
+      const trig = {
         id: room.id,
         coreKey: room.coreKey || room.id,
         up: L.top,
         down: L.bottom,
         mid: L.mid,
+      };
+      stairTriggers.push(trig);
+      landingSpecs.push({
+        trig: trig,
+        rect: rect,
+        doors: parseDoors(room.doors, rect),
       });
       stairSurfaces.push(L);
     }
@@ -1169,12 +1176,18 @@ function buildFloor(floor) {
 
     /* the two points of the flight where a walker changes storey */
     const L = stairLayout(rect);
-    stairTriggers.push({
+    const trig = {
       id: c.id,
       coreKey: c.coreKey || c.id,
       up: L.top,
       down: L.bottom,
       mid: L.mid,
+    };
+    stairTriggers.push(trig);
+    landingSpecs.push({
+      trig: trig,
+      rect: rect,
+      doors: parseDoors(c.doors, rect),
     });
     stairSurfaces.push(L);
   });
@@ -1200,10 +1213,107 @@ function buildFloor(floor) {
         roomObjs[k].volume.visible = false;
       });
     }
+    /* safe landing spot per stair core, computed against the colliders of
+       THIS floor: just outside the core's doorway, flat plate ground,
+       collision-free, clear of every trigger zone, facing the room the
+       door opens into (Session 03d) */
+    landingSpecs.forEach(function (spec) {
+      spec.trig.land = findLanding(spec.rect, spec.doors);
+    });
   }
 
   badgeEl.textContent = floor.label + " · 3D";
   resetPanel();
+}
+
+/** Landing spot for a stair core (Session 03d): candidates step out of
+ *  each doorway into the neighbouring room; the first one that is flat,
+ *  collision-free and outside every trigger zone wins. Returns
+ *  { x, z, yaw } facing away from the core, or null. */
+function findLanding(rect, doors) {
+  if (!doors || !walk) return null;
+  const B = walk.bounds;
+  const cands = [];
+  ["n", "s", "w", "e"].forEach(function (side) {
+    (doors[side] || []).forEach(function (d) {
+      const frac = d[0];
+      if (side === "n" || side === "s") {
+        const dx = rect.x1 + (rect.x2 - rect.x1) * frac;
+        const out = side === "n" ? -1 : 1;
+        [1.4, 1.9, 2.5].forEach(function (dist) {
+          cands.push({
+            x: dx,
+            z: (side === "n" ? rect.z1 : rect.z2) + out * dist,
+            dx: 0,
+            dz: out,
+          });
+          cands.push({
+            x: dx - 0.8,
+            z: (side === "n" ? rect.z1 : rect.z2) + out * dist,
+            dx: 0,
+            dz: out,
+          });
+          cands.push({
+            x: dx + 0.8,
+            z: (side === "n" ? rect.z1 : rect.z2) + out * dist,
+            dx: 0,
+            dz: out,
+          });
+        });
+      } else {
+        const dz2 = rect.z1 + (rect.z2 - rect.z1) * frac;
+        const out = side === "w" ? -1 : 1;
+        [1.4, 1.9, 2.5].forEach(function (dist) {
+          cands.push({
+            x: (side === "w" ? rect.x1 : rect.x2) + out * dist,
+            z: dz2,
+            dx: out,
+            dz: 0,
+          });
+          cands.push({
+            x: (side === "w" ? rect.x1 : rect.x2) + out * dist,
+            z: dz2 - 0.8,
+            dx: out,
+            dz: 0,
+          });
+          cands.push({
+            x: (side === "w" ? rect.x1 : rect.x2) + out * dist,
+            z: dz2 + 0.8,
+            dx: out,
+            dz: 0,
+          });
+        });
+      }
+    });
+  });
+  for (let i = 0; i < cands.length; i++) {
+    const c = cands[i];
+    if (
+      c.x < B.minX + 1 ||
+      c.x > B.maxX - 1 ||
+      c.z < B.minZ + 1 ||
+      c.z > B.maxZ - 1
+    )
+      continue;
+    /* flat, at plate level — never on another flight */
+    if (Math.abs(walk.floorAt(c.x, c.z) - PLATE_H) > 0.01) continue;
+    /* collision-free: the resolver must return the same point */
+    const s = walk._resolve(c.x, c.z);
+    if (Math.abs(s[0] - c.x) > 0.02 || Math.abs(s[1] - c.z) > 0.02) continue;
+    /* outside every trigger zone (with margin) so no prompt fires on
+       arrival — re-entry must be deliberate */
+    let clear = true;
+    for (let t = 0; t < walk.stairTriggers.length; t++) {
+      const tr = walk.stairTriggers[t];
+      if (Math.hypot(c.x - tr.up.x, c.z - tr.up.z) < 2.2) clear = false;
+      if (Math.hypot(c.x - tr.down.x, c.z - tr.down.z) < 2.2) clear = false;
+    }
+    if (!clear) continue;
+    /* face the room the doorway opens into */
+    const yaw = Math.atan2(-c.dx, -c.dz);
+    return { x: c.x, z: c.z, yaw: yaw };
+  }
+  return null;
 }
 
 /* ---------- highlight ---------- */
@@ -1383,22 +1493,33 @@ function changeStorey(delta) {
   const used = promptCore ? promptCore.coreKey || promptCore.id : null;
   selectFloor(FLOORS[n].id);
 
-  /* land at the head of the flight when climbing, at its foot when
-     descending — never stranded on the half-landing */
   const trig = (walk.stairTriggers || []).find(function (t) {
     return (t.coreKey || t.id) === used;
   });
-  const target = trig ? (delta > 0 ? trig.up : trig.down) : null;
-  walk.spawn(
-    target ? target.x : camera.position.x,
-    target ? target.z : camera.position.z,
-    walk.yaw,
-    walk.pitch,
-  );
+  if (trig && trig.land) {
+    /* safe landing (Session 03d): flat ground just outside the core's
+       doorway, clear of every trigger zone, facing the neighbouring room.
+       promptKey stays null: no prompt can fire at the landing — the walker
+       has to walk back into a trigger zone on purpose to be asked again */
+    walk.spawn(trig.land.x, trig.land.z, trig.land.yaw, 0);
+    promptKey = null;
+  } else {
+    /* fallback (no landing spot found): land at the head/foot of the
+       flight and stay quiet about that zone so the prompt does not
+       immediately reappear */
+    const target = trig ? (delta > 0 ? trig.up : trig.down) : null;
+    walk.spawn(
+      target ? target.x : camera.position.x,
+      target ? target.z : camera.position.z,
+      walk.yaw,
+      walk.pitch,
+    );
+    promptKey = used ? used + (delta > 0 ? ":up" : ":down") : null;
+  }
+  /* drop any movement input held through the transition */
+  walk.keys.clear();
 
   promptCore = null;
-  /* stay quiet where we land so the dialog is not thrown straight back up */
-  promptKey = used ? used + (delta > 0 ? ":up" : ":down") : null;
   storeyLock = 1.1;
   return true;
 }
@@ -1443,12 +1564,13 @@ function checkStairTriggers() {
     hideStairPrompt();
     return;
   }
-  showStairPrompt(hit, dir);
+  showStairPrompt(hit);
 }
 
 /* ---------- stair prompt ---------- */
 
 const stairPromptEl = document.getElementById("stairPrompt");
+const stairTitleEl = document.getElementById("stairTitle");
 const stairQuestionEl = document.getElementById("stairQuestion");
 let promptCore = null;
 let promptKey = null;
@@ -1463,31 +1585,27 @@ function floorLabel(delta) {
   return n >= 0 && n < FLOORS.length ? FLOORS[n].label : null;
 }
 
-function showStairPrompt(core, dir) {
+function showStairPrompt(core) {
+  promptCore = core;
   const up = floorLabel(1),
     down = floorLabel(-1);
-  const askUp = dir > 0;
-  promptCore = core;
-  stairQuestionEl.textContent = askUp ? "Want to go up?" : "Want to go down?";
-  stairPromptEl.querySelector("#stairYes").textContent = askUp
-    ? up
-      ? "Yes — go up to " + up
-      : "Already at the top"
-    : down
-      ? "Yes — go down to " + down
-      : "Already at the ground floor";
-  stairPromptEl.querySelector("#stairYes").disabled = !(askUp ? up : down);
 
-  const other = stairPromptEl.querySelector("#stairOther");
-  if (askUp && down) {
-    other.style.display = "";
-    other.textContent = "Go down to " + down;
-    other.dataset.dir = "-1";
-  } else if (!askUp && up) {
-    other.style.display = "";
-    other.textContent = "Go up to " + up;
-    other.dataset.dir = "1";
-  } else other.style.display = "none";
+  /* Session 03d design: current floor in the title; a blue primary "go
+     up", a neutral "go down" and a neutral cancel; only valid
+     destinations are shown. */
+  stairTitleEl.textContent = "Stairs — " + currentFloor.label;
+  stairQuestionEl.textContent = "Change storey?";
+
+  const upBtn = stairPromptEl.querySelector("#stairUp");
+  const downBtn = stairPromptEl.querySelector("#stairDown");
+  if (up) {
+    upBtn.style.display = "";
+    upBtn.textContent = "↑ Go up to " + up;
+  } else upBtn.style.display = "none";
+  if (down) {
+    downBtn.style.display = "";
+    downBtn.textContent = "↓ Go down to " + down;
+  } else downBtn.style.display = "none";
 
   stairPromptEl.classList.add("show");
   stairPromptEl.inert = false;
@@ -1550,13 +1668,16 @@ window.addEventListener("keydown", function (e) {
   /* the arrows pick a DIRECTION, not a button — up always goes up */
   if (e.key === "ArrowUp") {
     e.preventDefault();
-    if (changeStorey(1)) hideStairPrompt();
+    if (floorLabel(1) && changeStorey(1)) hideStairPrompt();
   } else if (e.key === "ArrowDown") {
     e.preventDefault();
-    if (changeStorey(-1)) hideStairPrompt();
+    if (floorLabel(-1) && changeStorey(-1)) hideStairPrompt();
   } else if (e.key === "Enter" || e.key === "ArrowRight") {
     e.preventDefault();
-    document.getElementById("stairYes").click();
+    /* Enter activates the primary action: up when available, else down */
+    const upBtn = document.getElementById("stairUp");
+    if (upBtn.style.display !== "none") upBtn.click();
+    else document.getElementById("stairDown").click();
   } else if (e.key === "Escape" || e.key === "ArrowLeft") {
     e.preventDefault();
     if (e.key === "Escape") {
@@ -1567,19 +1688,17 @@ window.addEventListener("keydown", function (e) {
        * see nothing. Stopping propagation is the reliable guard (AUD-01). */
       e.stopImmediatePropagation();
     }
-    document.getElementById("stairNo").click();
+    document.getElementById("stairStay").click();
   }
 });
 
-document.getElementById("stairYes").addEventListener("click", function () {
-  const dir = stairQuestionEl.textContent.indexOf("up") >= 0 ? 1 : -1;
-  if (changeStorey(dir)) hideStairPrompt();
+document.getElementById("stairUp").addEventListener("click", function () {
+  if (changeStorey(1)) hideStairPrompt();
 });
-document.getElementById("stairNo").addEventListener("click", hideStairPrompt);
-document.getElementById("stairOther").addEventListener("click", function (e) {
-  const dir = parseInt(e.currentTarget.dataset.dir, 10);
-  if (changeStorey(dir)) hideStairPrompt();
+document.getElementById("stairDown").addEventListener("click", function () {
+  if (changeStorey(-1)) hideStairPrompt();
 });
+document.getElementById("stairStay").addEventListener("click", hideStairPrompt);
 
 function animate() {
   requestAnimationFrame(animate);
@@ -1990,12 +2109,22 @@ async function init() {
   });
 
   if (initGL()) {
+    const EYE_H = 1.62;
+    /* Stairwells (FIX-01, behavioural): the flights rise toward the next
+       slab, but this storey is capped by the 2.7 m ceiling. The eye is
+       clamped just under it (0.25 m of clearance covers the head bob and
+       the near plane), and the ascent stops at maxGround — past that the
+       steps ahead would enter the near plane. The stair prompts still
+       change storey at the flight ends; retreat always stays free. */
+    const STAIR_EYE_CAP = TOP - 0.25;
     walk = new WalkController(camera, renderer.domElement, {
-      eye: 1.62,
+      eye: EYE_H,
       floorY: PLATE_H,
       radius: 0.33,
       speed: 3.3,
       bounds: { minX: -35, maxX: 35, minZ: -17.5, maxZ: 17.5 },
+      eyeCap: STAIR_EYE_CAP,
+      maxGround: 2.0,
       /* the stair flights ramp upward, so the eye level follows them */
       groundY: function (x, z) {
         const list = walk.stairSurfaces;
@@ -2032,6 +2161,12 @@ async function init() {
       },
       setMode: setMode,
       selectFloor: selectFloor,
+      /* diagnostics/tests: forget the last stair zone so the next
+         trigger entry always shows the prompt */
+      resetStairState: function () {
+        promptKey = null;
+        hideStairPrompt();
+      },
     };
   } else {
     hideLoading(); // showFallback() already replaced the stage
