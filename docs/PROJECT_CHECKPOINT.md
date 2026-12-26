@@ -6,11 +6,13 @@ assistants and contributors who have repository access only.
 
 - **Project:** Blok Mawar 3D floor plan (ITT550) — static site, vanilla ES
   modules, vendored three.js r160, no build step.
-- **Current phase / session:** Consolidated handoff after Session 03 —
-  Session 03 (03a–03e) is **fully manually accepted**; Session A
-  (network reconciliation audit) and Session B (architectural realism
-  design specification) are **research/design complete only**. No new
-  features implemented in the handoff.
+- **Current phase / session:** Session 04A — **VIS-01 (neutral
+  environment lighting + natural daylight sky + P-11 ceiling 0.82) and
+  SHADOW-01 (shadow coverage optimisation) are implemented, automated
+  tests passed (8/8 modules), committed and pushed** on
+  `improve/room-details`; **owner manual acceptance is pending**.
+  VIS-02 has **not** started. Session 03 (03a–03e) remains fully manually
+  accepted; Sessions A/B remain research/design records.
 - **Development branch:** `improve/room-details`
 - **Workflow:** see [`AGENTS.md`](../AGENTS.md) (mandatory for every
   feature/session).
@@ -108,6 +110,133 @@ notes.
   task IDs, visual directions, acceptance criteria and gates are in the
   private specification reference note.
 
+## Session 04A — VIS-01 + SHADOW-01 (implemented, tested, committed, pushed; manual acceptance pending)
+
+Implemented on branch `improve/room-details` from `6fb7dc4`; feature
+commit **`7459fcc7f91344ebf198d900954c682d9dc893ba`** (pushed to
+`origin/improve/room-details` and verified via `git ls-remote`). One
+coherent feature commit because VIS-01 and SHADOW-01 share the same
+`initGL` light/shadow setup and the same `tests/test_vis.py` module;
+splitting would have created a commit whose shadow assertions fail
+before the bounds change.
+
+### Owner decisions applied (recorded for this session)
+
+| Gate         | Approved decision                                                                                              | Status                                                                                                                                                      |
+| ------------ | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P-3          | Neutral environment lighting for both Orbit and Walk (single shared neutral setup; no dual/sunset environment) | approved, implemented (PMREM RoomEnvironment on eligible hardware path)                                                                                     |
+| Exterior sky | Natural daylight instead of sunset                                                                             | approved, implemented (procedural 1024×512 canvas, walk background only)                                                                                    |
+| P-7          | Lightweight adaptive environment rendering                                                                     | approved, implemented in VIS-01 scope (software/unknown renderer skips PMREM and keeps baseline lighting; no full quality-tier package; no new 2D fallback) |
+| P-11         | Ceiling emissive start at **0.82** (was 0.92)                                                                  | approved, implemented (ceiling slab 0.82; panels/slab geometry unchanged)                                                                                   |
+| P-2          | Preserve 2.7 m storey height                                                                                   | confirmed, unchanged                                                                                                                                        |
+| Sequence     | VIS-01 → owner manual acceptance → VIS-02 in a separate authorised session                                     | followed; VIS-02 not started                                                                                                                                |
+| P-8          | Future VIS-02 sRGB changes require before/after owner visual acceptance                                        | still pending for VIS-02                                                                                                                                    |
+| P-9 / P-O2   | Future VIS-02 must A/B existing 0.92 vs proposed opaque 1.0 floor plates; final choice pending                 | still pending for VIS-02                                                                                                                                    |
+| P-9 / P-O4   | Preserve Orbit accent-band opacity 0.62 and existing murals                                                    | confirmed, unchanged                                                                                                                                        |
+
+### Implemented changes
+
+- **VIS-01 environment:** vendored r160 `RoomEnvironment.js` (copied
+  byte-identical from the verified r160 evidence, `vendor/RoomEnvironment.js`),
+  one neutral PMREM generated once in `setupEnvironment()` at init using
+  `PMREMGenerator.fromScene`, temporary `RoomEnvironment` + generator
+  disposed afterwards, PMREM target kept session-long. `scene.environment`
+  is never un-set/regenerated during mode or floor switching. Orbit
+  background stays null; walk background is the separate daylight sky
+  texture.
+- **Eligibility (P-7):** `WEBGL_debug_renderer_info` renderer string checked
+  once at init. Hardware + WebGL2 → eligible; confirmed software
+  (SwiftShader/llvmpipe/…) → skip PMREM; unavailable/unrecognised
+  identification → conservative skip; PMREM failure → caught, disposed,
+  falls back to no-env lighting. No-environment path keeps the previous
+  verified light levels (hemi 0.85, ambient 0.18, key 1.35, walkLight 2.1,
+  exposure 1.02); env path uses hemi 0.55, ambient 0.10, key 1.35,
+  walkLight 1.9, exposure 1.02. Light count fixed at 6.
+- **Materials:** restrained per-material `envMapIntensity` (r160 property):
+  walls 0.55, plates 0.35, slab 0.4, ceiling 0.3/panel 0.4/trim 0.3,
+  furniture table in `MAT_DEFS` (metal 1.1, glass 1.0, rack/rackfac 1.0,
+  bezel 0.9, emissives 0.4, matte 0.3, stair 0.35, sign 0.5).
+- **Daylight sky:** procedural equirect canvas rewritten to soft daylight
+  blue zenith → pale hazy horizon → muted ground haze, restrained high sun
+  glow, deterministic neutral-white clouds; outdoor ground/skyline colours
+  moved to daylight neutrals; exterior geometry unchanged (620 m ground
+  plane, 26 skyline blocks).
+- **P-11:** ceiling slab `emissiveIntensity` 0.92 → 0.82; placement,
+  dimensions and 21 recessed panels unchanged.
+- **Warm-up:** `warmUpRenderer()` after `buildFloor()` under the loading
+  state compiles scene materials and renders both walk presentation
+  (ceiling/outdoor/sky) and orbit presentation before `animate()`, so the
+  baseline's first-walk shader compile is moved to init (programs 13 from
+  start, flat across 3 mode cycles and 20 floor switches).
+- **SHADOW-01:** measured light-space extents of the 70×35 m building,
+  slab and 2 m ground ring are 79.91 × 65.82 m (slab+walls 74.29 ×
+  63.25 m). The historical proposed 84×60 m box is **insufficient**
+  (height 60 < 63.25). Implemented smallest safe box **82 × 69 m**
+  (`left -41, right 41, top 34.5, bottom -34.5`), giving ≥1 m margin
+  around footprint + slab + 2 m ring. Retained 2048 map, bias −0.0007,
+  normalBias 0.022, near 1 / far 260, `shadowMap.autoUpdate = false` and
+  scene-change invalidation. Texel size improved from 5.66 cm to
+  4.00 cm (X) / 3.37 cm (Y); coverage area 13,456 → 5,658 m² (−58%).
+
+### Automated verification
+
+- **Original 7 modules still green** (`test_aud01_escape`,
+  `test_aud02_fallback`, `test_aud03_contrast`, `test_aud05_dialog`,
+  `test_collision`, `test_stairs`, `test_perf`).
+- **New `tests/test_vis.py`** registered in `tests/run_all.py`
+  (51 assertions, all pass): PMREM present once on eligible path; real
+  SwiftShader renderer skips PMREM with baseline lighting; simulated
+  unavailable-identification skip; 3 mode cycles + 20 floor switches keep
+  programs (13) and environment texture UUID flat; idle ~0; shadow map
+  frozen + invalidation works; daylight sky / clean orbit background;
+  ceiling 0.82 + unchanged placement; envMapIntensity values; 82×69 m
+  light-space coverage margins; Genuine WebGL-off fallback intact.
+- **Full suite on final committed code: 8/8 modules passed**
+  (`py -3.11 tests\run_all.py`).
+- **Hardware eligibility:** real SwiftShader branch validated in
+  headless Chrome (`--use-angle=swiftshader`); unavailable-identification
+  branch validated deterministically (simulated renderer probe, not a
+  hardware benchmark).
+
+### Performance evidence (controlled interleaved A/B, same machine)
+
+Machine: Windows, AMD Radeon(TM) Graphics iGPU (ANGLE D3D11, WebGL2),
+12 logical cores, 32 GB, Chrome 159 headless; measurement canvas
+810×512 @ DPR 1; screenshots 1280×800 @ DPR 1. Baseline = detached
+worktree at `6fb7dc4`, alternated with the after tree under the same
+machine load (shared machine had concurrent user Chrome activity).
+
+| Metric                                     |                                    Baseline |    After |     Budget | Result                                                                                |
+| ------------------------------------------ | ------------------------------------------: | -------: | ---------: | ------------------------------------------------------------------------------------- |
+| Orbit draws/frame                          |                                         253 |      253 |      ≤ 259 | met                                                                                   |
+| Walk draws/frame                           |                                          85 |       85 |       ≤ 93 | met                                                                                   |
+| Orbit frame p50                            |                                      3.1 ms |   3.5 ms |   ≤ 3.8 ms | met (+0.4 ms env cost)                                                                |
+| Orbit frame p95                            |                                      3.6 ms |   4.1 ms | (reported) | +0.5 ms, still far below 16.7 ms 60 fps                                               |
+| Walk frame p50                             |                                      1.8 ms |   1.4 ms |   ≤ 2.5 ms | met                                                                                   |
+| Walk frame p95                             |                                      2.1 ms |   1.9 ms | (reported) | met                                                                                   |
+| Floor-switch first-frame median            |                                    13.85 ms | 13.45 ms |    < 35 ms | met                                                                                   |
+| Cold FCP median                            |                                      160 ms |   168 ms |   < 300 ms | met                                                                                   |
+| Time to interaction-ready (median)         |                                      749 ms |   818 ms |       info | +~70 ms (PMREM init 92–134 ms clean loads; 300–335 ms in cold/instrumented test runs) |
+| Settled idle Orbit renders / 2 s           |                                           0 |        0 |         ~0 | met                                                                                   |
+| Shader programs (steady, after first walk) |                                          13 |       13 |     stable | met (after warms up to 13 at init; baseline compiles 1 on first walk)                 |
+| Shadow invalidation                        | first switch frame ~263 GL draws, later 170 |     same |     frozen | met                                                                                   |
+
+Visual: side-by-side evidence preserved privately; walk-mode mean
+luminance rose ~15–20% with essentially unchanged highlight clipping
+(walk clipping ~0.3–0.5% before/after; ceiling panel view 0.47% both).
+Ceiling 0.82 shows no visible clipping in the captured representative
+views. Owner visual acceptance is still required.
+
+### Pending
+
+- **Owner manual acceptance of VIS-01 + SHADOW-01 is PENDING**
+  (Manual Testing Checklist VIS01-M01..M16 delivered in session report;
+  do not mark PASS without owner confirmation).
+- **VIS-02 must not start until VIS-01 manual acceptance**; it remains
+  the next authorised session, including the P-8 sRGB eyeball and P-O2
+  0.92 vs 1.0 floor-plate A/B comparison, preserving P-O4 accent bands
+  0.62 and murals.
+
 ## Owner decision — P-1 / NET-01 (AP baseline approved)
 
 - **Approved AP baseline: 38 APs** — Ground Floor **12**, First Floor
@@ -124,28 +253,36 @@ notes.
 
 - **P-2 (= VIS-07):** storey height 2.7 m vs realistic 3.5–4.5 m — keep
   2.7 m for the booth (owner gate; unchanged).
-- **P-3 (= VIS-01):** environment mood — dual (neutral orbit + sunset
-  walk), neutral only, or sunset only. Recommendation: Option 1a dual.
-  **Blocks VIS-01.**
+- **P-3 (= VIS-01):** **RESOLVED by owner (Session 04A): neutral
+  environment lighting only for both Orbit and Walk** (single shared
+  setup) + natural daylight sky; implemented in `7459fcc`.
+- **P-7:** **owner approved lightweight adaptive environment rendering**
+  for VIS-01 scope; implemented (software/unknown renderer skips PMREM,
+  baseline lighting kept). Full quality-tier package (PERF-09) still
+  not implemented.
+- **P-11:** **owner approved ceiling emissive start 0.82**; implemented
+  (ceiling slab 0.82). Owner visual acceptance pending with VIS-01.
 - **P-4 (= VIS-05):** AO scope in post stack — recommendation: no AO
   (bloom + SMAA only). **Blocks VIS-05.**
 - **P-1 residual (NET-01):** room-level AP allocations for G/F1/F2
   (and confirmation of F3 2/2/2/2 + IDF 0); report-side 38-vs-41
   question remains a team decision.
-- **Session B gates:** VIS-02 sRGB delta owner eyeball; P-O2 orbit plate
-  opacity / P-O4 accent-band restraint (A/B defaults: adopt P-O2, keep
-  bands 0.62); HUD/CAM choices (badge "· 3D" drop in walk, four authored
-  spawn poses, dip-to-dark as FEEL-04 mechanism); ceiling emissive
-  0.30 (with env) vs 0.55 (without), together with P-3; VIS-04 vision
-  panel `depthWrite:false` render-order gate; VIS-05 bloom emissive
-  intensities gate.
+- **Session B gates:** VIS-02 sRGB delta owner eyeball (P-8, pending);
+  P-O2 orbit plate opacity 0.92 vs 1.0 A/B (P-9, pending) with P-O4
+  accent bands 0.62 + murals preserved (confirmed); HUD/CAM choices
+  (P-10); VIS-04 vision panel `depthWrite:false` render-order gate;
+  VIS-05 bloom emissive intensities gate (P-12). Ceiling emissive gate
+  P-11 is resolved at the owner-approved 0.82 starting value.
 - **Other open decisions:** P-5 keyboard/SR room selection scope;
   P-6 independent ui-ux visual pass (cancelled earlier); P-7 quality
   tiers / SwiftShader fallback; report/team decisions D-2 (38 vs 41),
   D-3 (BoQ corrections), D-4 (page-limit/deadline strategy), D-5
   (generator wording), D-6 (25G riser wording / maintenance window).
-- **Pending feature implementation:** Tier 2 NET-01..NET-06 remain
-  unimplemented; architectural realism VIS/HUD/CAM/FURN/EXT/SHADOW
+- **Pending feature implementation:** VIS-01 + SHADOW-01 are implemented
+  and automatically verified (`7459fcc`), **pending owner manual
+  acceptance**; VIS-02 is next only after that acceptance (sRGB eyeball
+  P-8, floor-plate opacity A/B P-9 pending). Tier 2 NET-01..NET-06 remain
+  unimplemented; the remaining architectural realism VIS/HUD/CAM/FURN/EXT
   proposals remain unimplemented; optional backlog (NET-04/05/07,
   VIS-03/04/05/08, PERF-07..09, AUD-04/06..08, WALK-02..04,
   FEEL-01..03, HARD-02/03) unchanged.
@@ -195,17 +332,30 @@ notes.
   `improve/room-details` (see `git log` for its hash; the final pushed
   hash is recorded in the private tracking notes). Documentation-only:
   no application source, tests, data or report files changed.
+- **Session 04A feature commit:** `7459fcc7f91344ebf198d900954c682d9dc893ba`
+  (`feat(render): add VIS-01 neutral environment lighting and SHADOW-01
+shadow coverage`) — pushed to `origin/improve/room-details`, remote
+  verified via `git ls-remote`. The following documentation checkpoint
+  commit's own hash is recorded in the private tracking notes.
 
 ## Next planned session
 
-- **Recommended next phase:** architectural realism (Session B), starting
-  with **VIS-01 and VIS-02**, **subject to owner approval** and the
-  P-3 environment-mood decision (P-4 if VIS-05 is scheduled).
+- **Immediate next action:** **owner manual acceptance of VIS-01 +
+  SHADOW-01** (Manual Testing Checklist VIS01-M01..M16). Do not mark PASS
+  without owner confirmation.
+- **After VIS-01 manual acceptance:** begin **VIS-02** in a separate
+  authorised session (procedural floor/wall/ceiling textures, world-scale
+  UVs, sRGB correction — with controlled before/after owner eyeball P-8 —
+  monitor/NOC screen content, `applyPlateState` architecture, and a
+  controlled reversible A/B of existing 0.92 vs proposed opaque 1.0 orbit
+  floor plates per P-9/P-O2; preserve accent bands 0.62 and murals per
+  P-O4; do not assume Option B is accepted). VIS-02 must not start before
+  VIS-01 manual acceptance.
 - **Keep NET-01 gated** until the team confirms exact room-level AP
   allocations; do not fabricate splits or start NET-02/03/06 without a
   separate approved task.
-- Do **not** start implementation, merge into `main` or deploy without
-  owner approval.
+- Do **not** start VIS-03/04/05/08, HUD/CAM/FURN/EXT or other features,
+  merge into `main` or deploy without owner approval.
 
 ## Resuming development
 
@@ -213,6 +363,7 @@ notes.
 2. `git fetch origin && git status` — confirm branch state on
    `improve/room-details`.
 3. Serve locally (`py -3.11 -m http.server 8177 --bind 127.0.0.1`) and
-   run `py -3.11 tests\run_all.py` — expect 7/7.
-4. Confirm the owner's decision gates (P-3 for VIS-01; P-2/P-4 and the
-   Session B gates as relevant) before starting new scope.
+   run `py -3.11 tests\run_all.py` — expect 8/8 (including `test_vis`).
+4. Check owner manual acceptance status for VIS-01 + SHADOW-01 before
+   starting VIS-02; confirm the remaining gates (P-8/P-9 for VIS-02,
+   P-4 for VIS-05, P-2, NET-01 room-level allocations) before new scope.
