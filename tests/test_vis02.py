@@ -16,9 +16,14 @@ Guards the Session 04B feature set:
 - VIS-02D: procedural display content materials (office, lab, NOC dashboard,
   seminar slide) are shared per variant with emissive maps; CCTV lens keeps
   the dark flat material; matte bezels.
-- VIS-02E: default Variant A (transparent orbit plates 0.92), diagnostic
-  `?plate=B` Variant B (opaque plate material opacity 1.0), both pre-warmed
-  with flat program counts; hover/selection behaviour preserved.
+- VIS-02E (refined): default Variant B (opaque orbit floor plates, opacity
+  1.0, transparent:false) selected by the owner; explicit `?plate=A` retains
+  the transparent 0.92 diagnostic and `?plate=B` is equivalent to default;
+  both pre-warmed with flat program counts; Orbit hover/selection preserved.
+- Walk-mode refinement: automatic room selection still updates Room Details
+  and room detection, but Walk floor plate emissiveIntensity stays 0 before
+  and after room entry and the floor material colour/texture/roughness/opacity
+  remain stable.
 """
 
 from playwright.sync_api import sync_playwright
@@ -276,6 +281,7 @@ def check_walk_floor(c, page, floor_id, plates_by_floor):
             and close_to(p["top"][0][1], want_v, 1e-2)
             and close_to(p["top"][1][0] / p["size"]["w"], 1.0 / period, 1e-3)
             and p["emissive"] == "fff4e8"
+            and close_to(p["emissiveIntensity"], 0.0)
         )
         if not cond:
             ok_map = False
@@ -296,7 +302,7 @@ def run():
     with sync_playwright() as p:
         b = p.chromium.launch(channel="chrome", headless=True, args=ARGS)
 
-        # ================= Variant A (default) =================
+        # ================= Default Variant B (owner-selected) =================
         ctx = b.new_context(viewport={"width": 1280, "height": 800})
         page = ctx.new_page()
         errors, console_errors = [], []
@@ -319,11 +325,12 @@ def run():
 
         pi = page.evaluate("() => window.__mawar.plateInfo")
         c.ok(
-            pi["variant"] == "A"
-            and close_to(pi["orbitOpacity"], 0.92)
-            and pi["orbitTransparent"] is True
-            and pi["defaultVariant"] == "A",
-            "VIS-02E: default orbit floor plate variant is A (transparent, 0.92)",
+            pi["variant"] == "B"
+            and close_to(pi["orbitOpacity"], 1.0)
+            and pi["orbitTransparent"] is False
+            and pi["orbitMaterialPath"] == "opaque"
+            and pi["defaultVariant"] == "B",
+            "VIS-02E: plain URL loads approved default Variant B (opaque, opacity 1.0)",
             pi,
         )
 
@@ -376,7 +383,7 @@ def run():
             len(tex["volumes"]),
         )
 
-        # ---- Orbit material state (Variant A) ----
+        # ---- Orbit material state (approved Variant B default) ----
         orbit_plates = page.evaluate(PLATES_JS)
         orbit_by_room = {x["roomId"]: x for x in orbit_plates}
         ok_orbit = True
@@ -384,9 +391,9 @@ def run():
         for rid, pl in orbit_by_room.items():
             fam, period, tint, tcol, rough = EXPECT[rid]
             cond = (
-                pl["surfaceKey"] == "plateOrbitA"
-                and pl["transparent"] is True
-                and close_to(pl["opacity"], 0.92)
+                pl["surfaceKey"] == "plateOpaque"
+                and pl["transparent"] is False
+                and close_to(pl["opacity"], 1.0)
                 and pl["color"] == tcol
                 and pl["mapUuid"] == si0["textureUuids"]["paver"]
                 and pl["mapCs"] == "srgb"
@@ -404,7 +411,7 @@ def run():
                 odetail.append((rid, pl))
         c.ok(
             ok_orbit and len(orbit_plates) == 8,
-            "VIS-02C: Orbit default uses type colours + shared paver texture + world-scale UVs",
+            "VIS-02C/E: default Orbit plates are opaque (opacity 1.0) with type colours + shared paver texture + world-scale UVs",
             odetail[:3],
         )
         uv_extents = {
@@ -484,13 +491,13 @@ def run():
             hover_ok = (
                 hp["g-lab1"]["emissiveIntensity"] == 0.3
                 and close_to(hp["g-lab1"]["opacity"], 1.0)
-                and close_to(hp["g-lab2"]["opacity"], 0.92)
+                and close_to(hp["g-lab2"]["opacity"], 1.0)
                 and hp["g-lab2"]["emissiveIntensity"] == 0.0
                 and page.evaluate("() => !!document.querySelector('.room-label.hover')")
             )
         c.ok(
             hover_ok,
-            "VIS-02E: Orbit hover highlight/emissive behaviour preserved (Variant A)",
+            "VIS-02E: Orbit hover highlight/emissive behaviour preserved (Variant B default)",
             pt,
         )
 
@@ -513,12 +520,12 @@ def run():
             page.wait_for_timeout(250)
             rp = {x["roomId"]: x for x in page.evaluate(PLATES_JS)}
             reset_ok = rp["g-lab1"]["emissiveIntensity"] == 0.0 and close_to(
-                rp["g-lab1"]["opacity"], 0.92
+                rp["g-lab1"]["opacity"], 1.0
             )
             sel_ok = selected_ok and reset_ok
         c.ok(
             sel_ok,
-            "VIS-02E: Orbit selected-room panel/highlight and reset preserved (Variant A)",
+            "VIS-02E: Orbit selected-room panel/highlight and reset preserved (Variant B default)",
             pt,
         )
         page.mouse.move(5, 5)
@@ -567,11 +574,12 @@ def run():
                 ground_walk["g-mdf"]["color"],
             ),
         )
-        # walk selected room highlight is neutral, not a type-colour wash
+        # Walk refinement: floor emissive intensity is always 0 regardless of
+        # automatic room selection (no selection glow / brightness change).
         c.ok(
             all(p["emissive"] == "fff4e8" for p in ground_walk.values())
-            and all(p["emissiveIntensity"] <= 0.06 for p in ground_walk.values()),
-            "VIS-02C: Walk room selection highlight stays restrained/neutral",
+            and all(p["emissiveIntensity"] == 0.0 for p in ground_walk.values()),
+            "VIS-02C/refinement: Walk floor emissive stays 0 (no automatic selection glow)",
             [
                 (p["roomId"], p["emissive"], p["emissiveIntensity"])
                 for p in ground_walk.values()
@@ -657,6 +665,69 @@ def run():
                     "VIS-02D: seminar presentation slide uses shared 512x200 emissive material",
                     slide[:1],
                 )
+                # Walk refinement (owner-reported issue): enter Seminar Room
+                # from offices; Room Details must update automatically while
+                # the floor material stays stable and emissive stays 0.
+                rects = page.evaluate(
+                    """() => {
+                        const rr = window.__mawar.walk.roomRects;
+                        const off = rr.find((r) => r.id === 'f-offices').rect;
+                        const sem = rr.find((r) => r.id === 'f-seminar').rect;
+                        return { off: off, sem: sem };
+                    }"""
+                )
+                page.evaluate(
+                    """(r) => window.__mawar.walk.spawn((r.x1 + r.x2) / 2, (r.z1 + r.z2) / 2, 0, -0.05)""",
+                    rects["off"],
+                )
+                page.wait_for_timeout(350)
+                off_panel = page.locator("#panelBody .room-name").inner_text()
+                pre_sem = {x["roomId"]: x for x in page.evaluate(PLATES_JS)}[
+                    "f-seminar"
+                ]
+                page.evaluate(
+                    """(r) => window.__mawar.walk.spawn((r.x1 + r.x2) / 2, (r.z1 + r.z2) / 2, 0, -0.05)""",
+                    rects["sem"],
+                )
+                page.wait_for_timeout(400)
+                sem_panel = page.locator("#panelBody .room-name").inner_text()
+                post_plates = {x["roomId"]: x for x in page.evaluate(PLATES_JS)}
+                post_sem = post_plates["f-seminar"]
+                fields = [
+                    "uuid",
+                    "color",
+                    "mapUuid",
+                    "mapRepeat",
+                    "roughness",
+                    "metalness",
+                    "opacity",
+                    "transparent",
+                    "emissive",
+                    "emissiveIntensity",
+                    "family",
+                    "uvPeriod",
+                ]
+                stable = all(pre_sem[f] == post_sem[f] for f in fields)
+                c.ok(
+                    "Office" in off_panel
+                    and sem_panel == "Seminar Room"
+                    and post_sem["emissiveIntensity"] == 0.0
+                    and all(
+                        p["emissiveIntensity"] == 0.0 for p in post_plates.values()
+                    ),
+                    "VIS-02 refinement: entering Seminar Room updates Room Details automatically with zero floor emissive",
+                    (off_panel, sem_panel, post_sem["emissiveIntensity"]),
+                )
+                c.ok(
+                    stable
+                    and post_sem["color"] == "6e7480"
+                    and post_sem["transparent"] is False
+                    and close_to(post_sem["opacity"], 1.0)
+                    and post_sem["mapUuid"]
+                    and close_to(post_sem["roughness"], 0.97),
+                    "VIS-02 refinement: Seminar Room floor material colour/texture/roughness/opacity stable across selection",
+                    (pre_sem, post_sem),
+                )
 
         # all 26 rooms cached; walk state correct
         si_all_walk = page.evaluate("() => window.__mawar.surfaceInfo")
@@ -683,9 +754,9 @@ def run():
         si_all_orbit = page.evaluate("() => window.__mawar.surfaceInfo")
         c.ok(
             all(
-                pl["activeSurfaceKey"] == "plateOrbitA"
-                and pl["activeTransparent"] is True
-                and close_to(pl["opacity"], 0.92)
+                pl["activeSurfaceKey"] == "plateOpaque"
+                and pl["activeTransparent"] is False
+                and close_to(pl["opacity"], 1.0)
                 and pl["uvPeriod"] == 2.4
                 and pl["activeMapUuid"] == si_all_orbit["textureUuids"]["paver"]
                 and pl["activeColor"] == EXPECT[pl["roomId"]][3]
@@ -696,7 +767,7 @@ def run():
             [
                 pl
                 for pl in si_all_orbit["plates"]
-                if pl["activeSurfaceKey"] != "plateOrbitA"
+                if pl["activeSurfaceKey"] != "plateOpaque"
             ][:2],
         )
         # switch back to walk on third floor: all cached entries neutral
@@ -761,20 +832,27 @@ def run():
             page.evaluate("() => window.__mawar.setMode('walk')")
             page.wait_for_timeout(180)
             wp = {x["roomId"]: x for x in page.evaluate(PLATES_JS)}
-            if wp["g-lab1"]["surfaceKey"] != "plateOpaque" or close_to(
-                wp["g-lab1"]["opacity"], 0.92
+            if (
+                wp["g-lab1"]["surfaceKey"] != "plateOpaque"
+                or not close_to(wp["g-lab1"]["opacity"], 1.0)
+                or wp["g-lab1"]["emissiveIntensity"] != 0.0
+                or any(p["emissiveIntensity"] != 0.0 for p in wp.values())
             ):
                 cycles_ok = False
             page.evaluate("() => window.__mawar.setMode('orbit')")
             page.wait_for_timeout(180)
             op = {x["roomId"]: x for x in page.evaluate(PLATES_JS)}
-            if op["g-lab1"]["uuid"] != lab_orbit_uuid:
+            if (
+                op["g-lab1"]["uuid"] != lab_orbit_uuid
+                or not close_to(op["g-lab1"]["opacity"], 1.0)
+                or op["g-lab1"]["emissiveIntensity"] != 0.0
+            ):
                 cycles_ok = False
         c.ok(
             cycles_ok
             and page.evaluate("() => window.__mawar.renderer.info.programs.length")
             == p_warm,
-            "VIS-02C/E: 3 Orbit/Walk cycles stable — same pre-warmed plate instances, flat programs",
+            "VIS-02C/E: 3 Orbit/Walk cycles stable — pre-warmed opaque plates, Walk emissive 0, flat programs",
             p_warm,
         )
 
@@ -907,118 +985,163 @@ def run():
 
         c.ok(
             not errors and not console_errors,
-            "VIS-02 (Variant A): zero console/page errors across all cycles",
+            "VIS-02 (default Variant B): zero console/page errors across all cycles",
             (errors, console_errors),
         )
         ctx.close()
 
-        # ================= Variant B (diagnostic ?plate=B) =================
-        ctxB = b.new_context(viewport={"width": 1280, "height": 800})
-        pb = ctxB.new_page()
-        b_errors, b_console = [], []
-        pb.on("pageerror", lambda e: b_errors.append(str(e)))
-        pb.on(
+        # ================= Explicit diagnostic overrides =================
+        # Plain URL loads Variant B (verified above). Explicit ?plate=A must
+        # still work for the retained transparent comparison, and ?plate=B
+        # remains accepted.
+        ctxA = b.new_context(viewport={"width": 1280, "height": 800})
+        pa = ctxA.new_page()
+        a_errors, a_console = [], []
+        pa.on("pageerror", lambda e: a_errors.append(str(e)))
+        pa.on(
             "console",
-            lambda m: b_console.append(m.text) if m.type == "error" else None,
+            lambda m: a_console.append(m.text) if m.type == "error" else None,
         )
-        pb.goto(URL + "?plate=B")
-        pb.wait_for_function("window.__mawar && window.__mawar.renderer", timeout=25000)
-        pb.wait_for_timeout(700)
-        pib = pb.evaluate("() => window.__mawar.plateInfo")
-        b_plates = pb.evaluate(PLATES_JS)
+        pa.goto(URL + "?plate=A")
+        pa.wait_for_function("window.__mawar && window.__mawar.renderer", timeout=25000)
+        pa.wait_for_timeout(700)
+        pia = pa.evaluate("() => window.__mawar.plateInfo")
+        a_plates = pa.evaluate(PLATES_JS)
         c.ok(
-            pib["variant"] == "B"
-            and close_to(pib["orbitOpacity"], 1.0)
-            and pib["orbitTransparent"] is False
-            and pib["orbitMaterialPath"] == "opaque"
-            and len(b_plates) == 8
+            pia["variant"] == "A"
+            and close_to(pia["orbitOpacity"], 0.92)
+            and pia["orbitTransparent"] is True
+            and pia["orbitMaterialPath"] == "transparent"
+            and pia["defaultVariant"] == "B"
+            and len(a_plates) == 8
             and all(
-                p["surfaceKey"] == "plateOpaque"
-                and p["transparent"] is False
-                and close_to(p["opacity"], 1.0)
+                p["surfaceKey"] == "plateOrbitA"
+                and p["transparent"] is True
+                and close_to(p["opacity"], 0.92)
                 and p["color"] == EXPECT[p["roomId"]][3]
                 and p["mapUuid"]
                 and close_to(p["roughness"], 0.62)
-                for p in b_plates
+                for p in a_plates
             ),
-            "VIS-02E: ?plate=B uses the pre-warmed opaque plate material at opacity 1.0",
-            (pib, b_plates[:2]),
+            "VIS-02E: explicit ?plate=A override still uses legacy transparent plate path",
+            (pia, a_plates[:2]),
         )
-        b_programs = pb.evaluate("() => window.__mawar.renderer.info.programs.length")
+        a_programs = pa.evaluate("() => window.__mawar.renderer.info.programs.length")
         c.ok(
-            b_programs == init_programs,
-            "VIS-02E: Variant B has the same pre-warmed program count as Variant A (%d)"
+            a_programs == init_programs,
+            "VIS-02E: explicit Variant A has the same pre-warmed program count (%d)"
             % init_programs,
-            b_programs,
+            a_programs,
         )
-        # hover/selection still work in B through emissive only (opacity stays 1)
-        pb.evaluate("() => document.getElementById('zoomReset').click()")
-        pb.wait_for_timeout(400)
-        ptb = label_point(pb, "Open Access Computer Lab 1")
-        boxb = stage_box(pb)
-        b_hover = False
-        if ptb:
-            pb.mouse.move(boxb["x"] + ptb["x"], boxb["y"] + ptb["y"])
-            pb.wait_for_timeout(300)
-            hb = {x["roomId"]: x for x in pb.evaluate(PLATES_JS)}
-            b_hover = (
-                hb["g-lab1"]["emissiveIntensity"] == 0.3
-                and close_to(hb["g-lab1"]["opacity"], 1.0)
-                and hb["g-lab2"]["emissiveIntensity"] == 0.0
+        # hover/selection work in explicit Variant A
+        pa.evaluate("() => document.getElementById('zoomReset').click()")
+        pa.wait_for_timeout(400)
+        pta = label_point(pa, "Open Access Computer Lab 1")
+        boxa = stage_box(pa)
+        a_hover = False
+        if pta:
+            pa.mouse.move(boxa["x"] + pta["x"], boxa["y"] + pta["y"])
+            pa.wait_for_timeout(300)
+            ha = {x["roomId"]: x for x in pa.evaluate(PLATES_JS)}
+            a_hover = (
+                ha["g-lab1"]["emissiveIntensity"] == 0.3
+                and close_to(ha["g-lab1"]["opacity"], 1.0)
+                and close_to(ha["g-lab2"]["opacity"], 0.92)
+                and ha["g-lab2"]["emissiveIntensity"] == 0.0
             )
         c.ok(
-            b_hover,
-            "VIS-02E: Variant B hover highlight works (emissive, opacity remains opaque)",
-            ptb,
+            a_hover,
+            "VIS-02E: explicit Variant A hover highlight works",
+            pta,
         )
-        b_sel = False
-        if ptb:
-            pb.mouse.click(boxb["x"] + ptb["x"], boxb["y"] + ptb["y"])
-            pb.wait_for_timeout(400)
-            sb = {x["roomId"]: x for x in pb.evaluate(PLATES_JS)}
-            b_sel = (
-                sb["g-lab1"]["emissiveIntensity"] == 0.55
-                and close_to(sb["g-lab1"]["opacity"], 1.0)
+        a_sel = False
+        if pta:
+            pa.mouse.click(boxa["x"] + pta["x"], boxa["y"] + pta["y"])
+            pa.wait_for_timeout(400)
+            sa = {x["roomId"]: x for x in pa.evaluate(PLATES_JS)}
+            picked = (
+                sa["g-lab1"]["emissiveIntensity"] == 0.55
+                and close_to(sa["g-lab1"]["opacity"], 1.0)
                 and "Open Access Computer Lab 1"
-                in pb.locator("#panelBody .room-name").inner_text()
+                in pa.locator("#panelBody .room-name").inner_text()
             )
-        c.ok(b_sel, "VIS-02E: Variant B selected-room panel/highlight works", ptb)
-
-        # B mode/floor cycles: variant stays B, programs flat, walk neutral
-        b_cycle_ok = True
+            pa.evaluate("() => document.getElementById('panelClose').click()")
+            pa.mouse.move(5, 5)
+            pa.wait_for_timeout(250)
+            ra = {x["roomId"]: x for x in pa.evaluate(PLATES_JS)}
+            reset_a = ra["g-lab1"]["emissiveIntensity"] == 0.0 and close_to(
+                ra["g-lab1"]["opacity"], 0.92
+            )
+            a_sel = picked and reset_a
+        c.ok(
+            a_sel,
+            "VIS-02E: explicit Variant A selected-room panel/highlight and reset works",
+            pta,
+        )
+        # A mode/floor cycles: variant stays A, Walk neutral + zero emissive,
+        # Orbit returns to transparent plate path, programs flat
+        a_cycle_ok = True
         for _ in range(2):
-            pb.evaluate("() => window.__mawar.setMode('walk')")
-            pb.wait_for_timeout(180)
-            wp = {x["roomId"]: x for x in pb.evaluate(PLATES_JS)}
+            pa.evaluate("() => window.__mawar.setMode('walk')")
+            pa.wait_for_timeout(180)
+            wp = {x["roomId"]: x for x in pa.evaluate(PLATES_JS)}
             if (
-                pb.evaluate("() => window.__mawar.plateInfo.variant") != "B"
+                pa.evaluate("() => window.__mawar.plateInfo.variant") != "A"
                 or wp["g-lab1"]["surfaceKey"] != "plateOpaque"
                 or wp["g-lab1"]["transparent"] is not False
                 or wp["g-lab1"]["color"] != "ffffff"
                 or wp["g-lab1"]["roughness"] != 0.55
+                or any(p["emissiveIntensity"] != 0.0 for p in wp.values())
             ):
-                b_cycle_ok = False
-            pb.evaluate("() => window.__mawar.setMode('orbit')")
-            pb.wait_for_timeout(180)
+                a_cycle_ok = False
+            pa.evaluate("() => window.__mawar.setMode('orbit')")
+            pa.wait_for_timeout(180)
+            op = {x["roomId"]: x for x in pa.evaluate(PLATES_JS)}
+            if (
+                op["g-lab1"]["surfaceKey"] != "plateOrbitA"
+                or op["g-lab1"]["transparent"] is not True
+                or not close_to(op["g-lab1"]["opacity"], 0.92)
+                or op["g-lab1"]["color"] != EXPECT["g-lab1"][3]
+            ):
+                a_cycle_ok = False
         c.ok(
-            b_cycle_ok
-            and pb.evaluate("() => window.__mawar.renderer.info.programs.length")
-            == b_programs,
-            "VIS-02E: Variant B stays B, Walk neutral state works, programs flat across cycles",
+            a_cycle_ok
+            and pa.evaluate("() => window.__mawar.renderer.info.programs.length")
+            == a_programs,
+            "VIS-02E: explicit Variant A stays A, Walk neutral/emissive 0, Orbit transparent, programs flat",
         )
-        pb.evaluate("() => window.__mawar.selectFloor('first')")
-        pb.wait_for_timeout(300)
+        pa.evaluate("() => window.__mawar.selectFloor('first')")
+        pa.wait_for_timeout(300)
         c.ok(
-            pb.evaluate("() => window.__mawar.renderer.info.programs.length")
-            == b_programs,
-            "VIS-02E: Variant B flat across floor switch",
+            pa.evaluate("() => window.__mawar.renderer.info.programs.length")
+            == a_programs,
+            "VIS-02E: explicit Variant A flat across floor switch",
+        )
+        # explicit ?plate=B still resolves to opaque Variant B
+        pa.goto(URL + "?plate=B")
+        pa.wait_for_function("window.__mawar && window.__mawar.renderer", timeout=25000)
+        pa.wait_for_timeout(600)
+        pib = pa.evaluate("() => window.__mawar.plateInfo")
+        b_plates = pa.evaluate(PLATES_JS)
+        c.ok(
+            pib["variant"] == "B"
+            and close_to(pib["orbitOpacity"], 1.0)
+            and pib["orbitTransparent"] is False
+            and all(
+                p["surfaceKey"] == "plateOpaque"
+                and p["transparent"] is False
+                and close_to(p["opacity"], 1.0)
+                for p in b_plates
+            ),
+            "VIS-02E: explicit ?plate=B override resolves to opaque Variant B",
+            (pib, b_plates[:2]),
         )
         c.ok(
-            not b_errors and not b_console,
-            "VIS-02 (Variant B): zero console/page errors",
-            (b_errors, b_console),
+            not a_errors and not a_console,
+            "VIS-02 (explicit overrides): zero console/page errors",
+            (a_errors, a_console),
         )
-        ctxB.close()
+        ctxA.close()
 
         # ================= P-8 / sRGB diagnostic isolation =================
         ctxS = b.new_context(viewport={"width": 1280, "height": 800})

@@ -76,7 +76,10 @@ SCENE_CHECK = r"""() => {
       };
       if (mat.emissive && mat.emissive.getHexString() === 'fff0d2') panel = { env: e, emissive: mat.emissiveIntensity };
       if (hex === 'c3ccd8') trim = { env: e };
-      if (mat.transparent && mat.opacity > 0.9 && mat.opacity < 0.93 && mat.map) plate = { env: e, opacity: +mat.opacity.toFixed(2) };
+      const sk = mat.userData && mat.userData.surfaceKey;
+      if (sk === 'plateOpaque' || sk === 'plateOrbitA') {
+        plate = { env: e, opacity: +mat.opacity.toFixed(2), transparent: mat.transparent, surfaceKey: sk };
+      }
     }
     if (mat.isMeshBasicMaterial && mat.color && mat.color.getHexString() === '8794a6') skylines++;
     if (o.geometry && o.geometry.type === 'PlaneGeometry' && o.geometry.parameters && o.geometry.parameters.width === 620) {
@@ -329,9 +332,17 @@ def run():
             "VIS-01: wall envMapIntensity 0.55",
             sc["wall"],
         )
+        # VIS-02 refinement (owner-selected Variant B): the default Orbit
+        # floor plate is now the opaque path at opacity 1.0. This directly
+        # supersedes the Session 04A "opacity 0.92 preserved" expectation;
+        # envMapIntensity 0.35 coverage is preserved/strengthened.
         c.ok(
-            sc["plate"] and abs(sc["plate"]["env"] - 0.35) < 0.001,
-            "VIS-01: room plate envMapIntensity 0.35 (opacity 0.92 preserved)",
+            sc["plate"]
+            and abs(sc["plate"]["env"] - 0.35) < 0.001
+            and sc["plate"]["surfaceKey"] == "plateOpaque"
+            and sc["plate"]["transparent"] is False
+            and abs(sc["plate"]["opacity"] - 1.0) < 0.001,
+            "VIS-01/VIS-02B: room plate envMapIntensity 0.35 with opaque Variant B default (opacity 1.0)",
             sc["plate"],
         )
         c.ok(

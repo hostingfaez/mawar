@@ -261,9 +261,12 @@ def run():
                 return { min: Math.min(...vals), max: Math.max(...vals) };
             }"""
         )
+        # VIS-02 refinement (owner-selected Variant B): base Orbit plate
+        # opacity is now 1.0 on the opaque path (supersedes 0.92); the
+        # highlight-reset coverage is preserved.
         c.ok(
-            abs(reset_op["max"] - 0.92) < 0.02,
-            "PERF-05: plate opacities reset after re-switch",
+            abs(reset_op["max"] - 1.0) < 0.02,
+            "PERF-05: plate opacities reset after re-switch (opaque Variant B default)",
             reset_op,
         )
         ctx.close()

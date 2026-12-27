@@ -126,20 +126,24 @@ const LIGHT_NOENV = {
    margin around the full footprint, walls and 2 m shadow ring. */
 const SHADOW_BOUNDS = { left: -41, right: 41, top: 34.5, bottom: -34.5 };
 
-/* ---------- VIS-02 diagnostic init configuration (P-9 / P-8) ----------
-   Read once at load; purely reversible and separate from the UI:
-     ?plate=B  -> orbit floor plates use the opaque path at opacity 1.0
-                  (P-9 / P-O2 comparison Variant B; default is A = 0.92)
+/* ---------- VIS-02 init configuration (P-9 / P-8) ----------
+   Read once at load; separate from the production UI:
+     default   -> Variant B: opaque orbit floor plates (transparent:false,
+                  opacity 1.0). Owner-selected P-9 / P-O2 default.
+     ?plate=A  -> retained diagnostic override for the legacy transparent
+                  Variant A path (transparent, opacity 0.92) used by tests.
      ?srgb=off -> disables sRGB tagging on procedural colour textures
                   (P-8 isolated before/after evidence only; default on)
-   The default production path is always Variant A and sRGB on. */
+   sRGB stays enabled by default. */
 const DIAG = (function () {
-  let plateVariant = "A";
+  let plateVariant = "B";
   let srgb = true;
   try {
     const q = new URLSearchParams(location.search);
     const p = (q.get("plate") || "").toLowerCase();
-    if (p === "b" || p === "opaque" || p === "1.0" || p === "1") {
+    if (p === "a" || p === "transparent" || p === "0.92") {
+      plateVariant = "A";
+    } else if (p === "b" || p === "opaque" || p === "1.0" || p === "1") {
       plateVariant = "B";
     }
     if (q.get("srgb") === "off" || q.get("srgb") === "0") srgb = false;
@@ -1597,15 +1601,16 @@ function applyHighlight() {
     const isHover = id === hoveredId && !isActive;
 
     o.plate.material.opacity = isActive ? 1 : isHover ? 1 : o.basePlateOpacity;
-    o.plate.material.emissiveIntensity = isActive
-      ? walkMode
-        ? 0.06
-        : 0.55
-      : isHover
-        ? walkMode
-          ? 0.03
-          : 0.3
-        : 0;
+    /* Walk mode: automatic room selection still updates Room Details, but
+       must not add any floor emissive glow/brightness change. Orbit keeps
+       the accepted hover/active emissive highlight. */
+    o.plate.material.emissiveIntensity = walkMode
+      ? 0
+      : isActive
+        ? 0.55
+        : isHover
+          ? 0.3
+          : 0;
     o.volume.material.opacity = isActive
       ? 0.42
       : isHover
@@ -2516,8 +2521,8 @@ function plateInfoSnapshot() {
     orbitOpacity: PLATE_VARIANT === "B" ? 1.0 : 0.92,
     orbitTransparent: PLATE_VARIANT !== "B",
     orbitMaterialPath: PLATE_VARIANT === "B" ? "opaque" : "transparent",
-    defaultVariant: "A",
-    diagnosticOnly: true,
+    defaultVariant: "B",
+    diagnosticOverrides: true,
   };
 }
 
