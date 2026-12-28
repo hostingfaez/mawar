@@ -348,7 +348,8 @@ function place(B, cx, cz, a) {
 
 /* ---------- primitives ---------- */
 
-function workstation(B, cx, cz, a, screenKey) {
+/* Exported for the chair/round-table geometry regression tests. */
+export function workstation(B, cx, cz, a, screenKey) {
   const p = place(B, cx, cz, a);
   const sk = screenKey || "screenLab";
   /* desk — top, modesty panel, end panels, drawer pedestal */
@@ -383,8 +384,23 @@ function workstation(B, cx, cz, a, screenKey) {
   taskChair(B, cx - 0.72 * ss, cz + 0.72 * cc, a);
 }
 
-function taskChair(B, cx, cz, a) {
-  const p = place(B, cx, cz, a);
+export function taskChair(B, cx, cz, a) {
+  /* Chair-local placement: component CENTRES follow place()'s XZ rotation
+     (the furniture-wide convention: forward/facing = (sin a, -cos a), so
+     a=0 faces -z, a=PI/2 faces +x). Box GEOMETRY must be rotated by -a:
+     THREE.BufferGeometry.rotateY(+a) maps local X/Z with the opposite sign
+     to place()'s position mapping. At cardinal angles (0/±90/180°) the box
+     shapes are unchanged (180° symmetry); at arbitrary round-table angles
+     (±30°, ±150°, 72° steps) every component now stays aligned with its
+     centre instead of being mirrored. Chair centres, dimensions and
+     materials are unchanged. */
+  const c = Math.cos(a),
+    s = Math.sin(a);
+  const p = function (k, w, h, d, lx, ly, lz) {
+    const x = cx + lx * c - lz * s;
+    const z = cz + lx * s + lz * c;
+    B.box(k, w, h, d, x, ly, z, -a);
+  };
   /* seat with a cushion, back, armrests, gas lift and 5-star base */
   p("chair", 0.48, 0.09, 0.47, 0, 0.465, 0);
   p("cushion", 0.44, 0.06, 0.43, 0, 0.535, 0);
@@ -493,7 +509,8 @@ export function cctvCam(B, x, y, z, a) {
   p("screen", 0.09, 0.09, 0.03, 0, y + 0.13, 0.628); // lens
 }
 
-function roundTable(B, cx, cz, r, chairs, faceOut) {
+/* Exported for the chair/round-table geometry regression tests. */
+export function roundTable(B, cx, cz, r, chairs, faceOut) {
   B.cyl("wood", r, r, 0.06, cx, 0.745, cz, 24);
   B.cyl("woodDark", r - 0.04, r - 0.04, 0.07, cx, 0.695, cz, 24); // apron
   B.cyl("metal", 0.1, 0.16, 0.62, cx, 0.385, cz, 14);
@@ -504,7 +521,12 @@ function roundTable(B, cx, cz, r, chairs, faceOut) {
     const d = r + 0.58;
     const x = cx + Math.cos(ang) * d;
     const z = cz + Math.sin(ang) * d;
-    taskChair(B, x, z, faceOut ? -Math.PI / 2 - ang : Math.PI / 2 - ang);
+    /* place()'s sitter-facing direction for chair angle a is
+       (sin a, -cos a). A chair at angle `ang` around the table faces the
+       table centre when a = ang - PI/2, and away when a = ang + PI/2.
+       (The previous PI/2 - ang / -PI/2 - ang formulas mirrored this
+       convention and left the false/face-out chairs facing incorrectly.) */
+    taskChair(B, x, z, faceOut ? ang + Math.PI / 2 : ang - Math.PI / 2);
   }
 }
 

@@ -26,6 +26,7 @@ import test_aud01_escape
 import test_aud02_fallback
 import test_aud03_contrast
 import test_aud05_dialog
+import test_chairs
 import test_collision
 import test_perf
 import test_perf10
@@ -38,6 +39,7 @@ MODULES = [
     test_aud02_fallback,
     test_aud03_contrast,
     test_aud05_dialog,
+    test_chairs,
     test_collision,
     test_stairs,
     test_perf,
