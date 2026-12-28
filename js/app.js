@@ -157,8 +157,11 @@ const DIAG = (function () {
       plateVariant = "B";
     }
     if (q.get("srgb") === "off" || q.get("srgb") === "0") srgb = false;
-    /* PERF-10 diagnostic: ?batch=off|floor|zone, read once at init.
-       Plain URL retains Variant A ("off") until explicit owner approval. */
+    /* PERF-10: ?batch=off|floor|zone, read once at init.
+       Owner-approved default = Variant B ("floor"): plain URL and a missing
+       parameter use whole-floor batching. ?batch=off keeps Variant A as the
+       explicit rollback/control; ?batch=zone selects Variant C; unrecognised
+       values conservatively fall back to Variant A. */
     batchRaw = q.get("batch");
     batch = parseBatchVariant(batchRaw);
   } catch (_) {}
@@ -170,8 +173,9 @@ const DIAG = (function () {
   };
 })();
 const PLATE_VARIANT = DIAG.plateVariant;
-/* PERF-10: variant B = whole-floor batching, C = spatial-zone batching.
-   Variant A ("off") is the unmodified accepted geometry path. */
+/* PERF-10: variant B ("floor") is the production default (whole-floor
+   batching), C ("zone") is the spatial-zone diagnostic alternative, and
+   A ("off") is the unmodified accepted geometry control/rollback path. */
 const BATCH_VARIANT = DIAG.batch;
 const BATCH = createBatchRecorder(BATCH_VARIANT);
 let TEXTURE_INIT_MS = 0;
@@ -2828,8 +2832,10 @@ function batchInfoSnapshot() {
     variant: BATCH_VARIANT,
     defaultVariant: BATCH_DEFAULT,
     productionDefault: BATCH_DEFAULT,
+    rollbackVariant: BATCH.rollbackVariant,
+    unrecognizedFallback: BATCH.unrecognizedFallback,
     diagnosticOverrides: true,
-    diagnosticOnly: true,
+    diagnosticOnly: false,
     requestedBatch: DIAG.batchRaw,
     readOnce: true,
     mergeCalls: BATCH.mergeCalls,

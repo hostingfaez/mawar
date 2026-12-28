@@ -1,9 +1,14 @@
 /* ============================================================
    Blok Mawar — PERF-10 static geometry batching helpers
    ------------------------------------------------------------
-   Diagnostic-only prototype. The query parameter ?batch=off|floor|zone
-   is read once at initialization in js/app.js (DIAG). Plain URL keeps
-   Variant A (?batch=off) — the control and rollback path.
+   The query parameter ?batch=off|floor|zone is read once at
+   initialization in js/app.js (DIAG).
+   - Plain URL / missing parameter -> Variant B ("floor"), the
+     owner-approved production default (whole-floor batching).
+   - ?batch=off -> Variant A, the accepted control/rollback path
+     (unmodified a0c6ae5 geometry).
+   - ?batch=zone -> Variant C, the spatial-zone diagnostic alternative.
+   - Any unrecognised value conservatively falls back to Variant A.
 
    Design rules:
    - Source geometries are freshly created per static piece, translated
@@ -22,17 +27,22 @@
 import * as THREE from "three";
 import { mergeGeometries } from "../vendor/BufferGeometryUtils.js";
 
-export const BATCH_DEFAULT = "off";
+export const BATCH_DEFAULT = "floor";
+export const BATCH_ROLLBACK = "off";
+export const BATCH_UNKNOWN_FALLBACK = "off";
 
-/** Parse the diagnostic ?batch= value. Anything unrecognised (and the
- *  plain URL) resolves to Variant A — the accepted baseline. */
+/** Parse the ?batch= value. A missing or empty parameter resolves to the
+ *  production default (Variant B / "floor"), never accidentally to A.
+ *  Explicit ?batch=off keeps the Variant A rollback functional; anything
+ *  unrecognised conservatively falls back to Variant A. */
 export function parseBatchVariant(raw) {
-  const v = String(raw == null ? "" : raw)
-    .trim()
-    .toLowerCase();
+  if (raw == null) return BATCH_DEFAULT;
+  const v = String(raw).trim().toLowerCase();
+  if (v === "") return BATCH_DEFAULT;
   if (v === "floor") return "floor";
   if (v === "zone") return "zone";
-  return "off";
+  if (v === "off") return "off";
+  return BATCH_UNKNOWN_FALLBACK;
 }
 
 /** Recorder for PERF-10 diagnostics (read-only snapshot via __mawar). */
@@ -41,7 +51,10 @@ export function createBatchRecorder(variant) {
     variant: variant,
     defaultVariant: BATCH_DEFAULT,
     productionDefault: BATCH_DEFAULT,
-    diagnosticOnly: true,
+    rollbackVariant: BATCH_ROLLBACK,
+    unrecognizedFallback: BATCH_UNKNOWN_FALLBACK,
+    diagnosticOverrides: true,
+    diagnosticOnly: false,
     mergeCalls: 0,
     mergeMs: 0,
     mergedSourceGeometries: 0,

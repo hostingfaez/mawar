@@ -1,23 +1,26 @@
-"""PERF-10 — static geometry batching prototype (Variants A/B/C).
+"""PERF-10 — static geometry batching variants (A/B/C).
 
-Diagnostic query variants (read once at init, no production UI):
-- Variant A / ?batch=off (and plain URL): control baseline, unmodified
-  a0c6ae5 geometry path — reliable rollback.
-- Variant B / ?batch=floor: whole-floor wall merge, merged ceiling
-  trims/panels, merged skyline (accent bands intentionally unbatched —
-  transparent sort parity; reported trade-off).
-- Variant C / ?batch=zone: room/core wall merge, ceiling merged per
+Query variants (read once at init, no production UI):
+- Variant B / plain URL / ?batch=floor: **production default** — whole-floor
+  wall merge, merged ceiling trims/panels, merged skyline (accent bands
+  intentionally unbatched — transparent sort parity; reported trade-off).
+- Variant A / ?batch=off: control baseline/rollback, unmodified a0c6ae5
+  geometry path.
+- Variant C / ?batch=zone: spatial-zone wall merge, ceiling merged per
   spatial quadrant, skyline merged per 8 angular sectors.
+- Missing/empty ?batch= resolves to Variant B; unrecognised values
+  conservatively fall back to Variant A.
 
 Covers the 20 PERF-10 automated requirements: variant loading, plain-URL
-baseline retention, no duplicate/missing static geometry (triangle +
-source counts), valid bounds, expected mesh/draw reductions, compatible
-UV/normal/material assignments, frustum culling enabled, no texture or
-material duplication, stable shader programs, frozen shadow lifecycle
-(+ reduced shadow invalidation workload), collision/stair data unchanged,
-room picking/selection, Walk selection glow disabled, automatic Room
-Details, all-floor/mode transitions, bounded resources, idle rendering,
-zero console/page errors, plate/sRGB diagnostics and Variant A rollback.
+production-default retention (same geometry path as ?batch=floor), no
+duplicate/missing static geometry (triangle + source counts), valid bounds,
+expected mesh/draw reductions, compatible UV/normal/material assignments,
+frustum culling enabled, no texture or material duplication, stable shader
+programs, frozen shadow lifecycle (+ reduced shadow invalidation workload),
+collision/stair data unchanged, room picking/selection, Walk selection glow
+disabled, automatic Room Details, all-floor/mode transitions, bounded
+resources, idle rendering, zero console/page errors, plate/sRGB diagnostics
+and Variant A rollback.
 """
 
 from playwright.sync_api import sync_playwright
@@ -276,29 +279,49 @@ def run():
             meas = page.evaluate(MEASURE_ORBIT_JS)
             probes[key] = {"scene": sc, "orbit": meas, "errors": errors, "cerr": cerr}
 
-        # 1. all three diagnostic variants load correctly + plain URL default
+        # 1. all three variants load correctly + plain URL default = B
         c.ok(
             all(
                 probes[k]["scene"]["batchInfo"]["variant"] == exp
-                for k, exp in [("A", "off"), ("B", "floor"), ("C", "zone")]
+                for k, exp in [
+                    ("plain", "floor"),
+                    ("A", "off"),
+                    ("B", "floor"),
+                    ("C", "zone"),
+                ]
             )
             and all(
-                probes[k]["scene"]["batchInfo"]["defaultVariant"] == "off"
-                and probes[k]["scene"]["batchInfo"]["productionDefault"] == "off"
-                and probes[k]["scene"]["batchInfo"]["diagnosticOnly"] is True
+                probes[k]["scene"]["batchInfo"]["defaultVariant"] == "floor"
+                and probes[k]["scene"]["batchInfo"]["productionDefault"] == "floor"
+                and probes[k]["scene"]["batchInfo"]["rollbackVariant"] == "off"
+                and probes[k]["scene"]["batchInfo"]["unrecognizedFallback"] == "off"
+                and probes[k]["scene"]["batchInfo"]["diagnosticOverrides"] is True
                 for k in ["plain", "A", "B", "C"]
             ),
-            "PERF-10.1: all three diagnostic variants load with the expected variant flag",
+            "PERF-10.1: variants load correctly; plain URL and ?batch=floor resolve to production default B",
             {k: probes[k]["scene"]["batchInfo"]["variant"] for k in probes},
         )
         c.ok(
-            probes["plain"]["scene"]["batchInfo"]["variant"] == "off"
-            and probes["A"]["scene"]["batchInfo"]["variant"] == "off"
-            and probes["plain"]["orbit"] == probes["A"]["orbit"]
-            and probes["plain"]["scene"]["meshes"] == probes["A"]["scene"]["meshes"]
+            probes["plain"]["scene"]["batchInfo"]["variant"] == "floor"
+            and probes["B"]["scene"]["batchInfo"]["variant"] == "floor"
+            and probes["plain"]["orbit"] == probes["B"]["orbit"]
+            and probes["plain"]["scene"]["meshes"] == probes["B"]["scene"]["meshes"]
             and probes["plain"]["scene"]["totalTris"]
-            == probes["A"]["scene"]["totalTris"],
-            "PERF-10.2: plain URL retains Variant A baseline (default off; matches ?batch=off)",
+            == probes["B"]["scene"]["totalTris"]
+            and probes["plain"]["orbit"]["draws"] == 188
+            and probes["plain"]["scene"]["meshes"] == 183
+            and probes["plain"]["scene"]["wallMeshes"] == 1
+            and probes["plain"]["scene"]["batchInfo"]["mergeCalls"] > 0
+            and probes["plain"]["scene"]["batchInfo"]["floor"]["wallSource"]
+            == probes["B"]["scene"]["batchInfo"]["floor"]["wallSource"]
+            and probes["plain"]["scene"]["batchInfo"]["floor"]["wallMeshes"] == 1,
+            "PERF-10.2: plain URL uses production Variant B and the same geometry path as ?batch=floor",
+            (probes["plain"]["orbit"], probes["B"]["orbit"]),
+        )
+        c.ok(
+            probes["plain"]["orbit"]["draws"] != probes["A"]["orbit"]["draws"]
+            and probes["A"]["scene"]["batchInfo"]["variant"] == "off",
+            "PERF-10.2a: explicit ?batch=off remains the distinct Variant A rollback path",
             (probes["plain"]["orbit"], probes["A"]["orbit"]),
         )
         c.ok(
@@ -990,23 +1013,33 @@ def run():
             diag,
         )
 
-        # unknown batch value falls back to A; read-once after init
+        # missing/empty parameter -> default B; unknown -> conservative A;
+        # read-once after init (history changes do not re-parse at runtime)
         ctx, page, errors, cerr = open_variant(b, "?batch=unknown")
         v_unknown = page.evaluate("() => window.__mawar.batchInfo.variant")
         page.evaluate("() => history.replaceState(null, '', '?batch=floor')")
         page.wait_for_timeout(150)
-        v_after_reload = page.evaluate("() => window.__mawar.batchInfo.variant")
+        v_after_url_change = page.evaluate("() => window.__mawar.batchInfo.variant")
         sc_unknown = page.evaluate(SCENE_JS)
         ctx.close()
+        ctx2, page2, errors2, cerr2 = open_variant(b, "?batch=")
+        v_empty = page2.evaluate("() => window.__mawar.batchInfo.variant")
+        page2.evaluate("() => history.replaceState(null, '', '?batch=off')")
+        page2.wait_for_timeout(150)
+        v_empty_after = page2.evaluate("() => window.__mawar.batchInfo.variant")
+        ctx2.close()
         c.ok(
             v_unknown == "off"
-            and v_after_reload == "off"
+            and v_after_url_change == "off"
             and sc_unknown["meshes"] == probes["A"]["scene"]["meshes"]
             and sc_unknown["totalTris"] == probes["A"]["scene"]["totalTris"]
             and sc_unknown["batchInfo"]["mergeCalls"] == 0
-            and not errors,
-            "PERF-10.20: unknown ?batch falls back to Variant A rollback; diagnostic read once at init",
-            (v_unknown, v_after_reload, errors),
+            and v_empty == "floor"
+            and v_empty_after == "floor"
+            and not errors
+            and not errors2,
+            "PERF-10.20: empty ?batch falls to default B; unknown falls back to conservative A; read once at init",
+            (v_unknown, v_after_url_change, v_empty, v_empty_after, errors, errors2),
         )
 
         for ctx, page in pages.values():
