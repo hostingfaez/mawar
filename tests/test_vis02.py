@@ -30,6 +30,13 @@ from playwright.sync_api import sync_playwright
 
 from helpers import ARGS, URL
 
+
+def with_param(param):
+    """Append a diagnostic query parameter to the configured base URL
+    (supports run_all.py --variants where URL already carries ?batch=...)."""
+    return URL + ("&" if "?" in URL else "?") + param
+
+
 PLATES_JS = r"""() => {
   const out = [];
   window.__mawar.scene.traverse((o) => {
@@ -115,7 +122,12 @@ TEX_JS = r"""() => {
 
 CEIL_JS = r"""() => {
   const m = window.__mawar;
-  let ceil = null, panels = 0, trims = 0, key = null;
+  let ceil = null, panels = 0, trims = 0, panelTris = 0, trimTris = 0, key = null;
+  const tris = (g) => {
+    if (!g) return 0;
+    const n = g.index ? g.index.count : (g.attributes.position ? g.attributes.position.count : 0);
+    return Math.round(n / 3);
+  };
   m.scene.traverse((o) => {
     if (o.isLight && o.castShadow) key = o;
     if (!o.isMesh || !o.material) return;
@@ -133,11 +145,17 @@ CEIL_JS = r"""() => {
         top: top,
       };
     }
-    if (mat.emissive && mat.emissive.getHexString() === 'fff0d2') panels++;
-    if (mat.color && mat.color.getHexString() === 'c3ccd8') trims++;
+    /* PERF-10: in the batched diagnostic variants the 21 panels / 21 trims
+       are merged into fewer meshes (1 floor, 4 zone) with identical total
+       triangles (21 x 12 = 252). Source counts live in __mawar.batchInfo;
+       the default plain URL keeps the original 21 + 21 meshes. */
+    if (mat.emissive && mat.emissive.getHexString() === 'fff0d2') { panels++; panelTris += tris(o.geometry); }
+    if (mat.color && mat.color.getHexString() === 'c3ccd8') { trims++; trimTris += tris(o.geometry); }
   });
   return {
     ceil: ceil, panels: panels, trims: trims,
+    panelTris: panelTris, trimTris: trimTris,
+    batchInfo: JSON.parse(JSON.stringify(m.batchInfo)),
     shadow: key ? {
       auto: m.renderer.shadowMap.autoUpdate,
       enabled: m.renderer.shadowMap.enabled,
@@ -444,6 +462,10 @@ def run():
 
         ceil = page.evaluate(CEIL_JS)
         ce = ceil["ceil"]
+        cbi = ceil["batchInfo"]
+        cvariant = cbi["variant"]
+        exp_panel_meshes = 21 if cvariant == "off" else cbi["ceiling"]["panelMeshes"]
+        exp_trim_meshes = 21 if cvariant == "off" else cbi["ceiling"]["trimMeshes"]
         c.ok(
             ce
             and close_to(ce["ei"], 0.82)
@@ -451,10 +473,15 @@ def run():
             and close_to(ce["w"], 72.4, 0.05)
             and close_to(ce["h"], 0.18, 0.01)
             and close_to(ce["d"], 37.4, 0.05)
-            and ceil["panels"] == 21
-            and ceil["trims"] == 21,
-            "VIS-02B/P-11: ceiling 0.82, geometry and 21 luminaires unchanged",
-            (ce, ceil["panels"], ceil["trims"]),
+            and cbi["ceiling"]["panels"] == 21
+            and cbi["ceiling"]["trims"] == 21
+            and ceil["panels"] == exp_panel_meshes
+            and ceil["trims"] == exp_trim_meshes
+            and ceil["panelTris"] == 252
+            and ceil["trimTris"] == 252,
+            "VIS-02B/P-11: ceiling 0.82, geometry and 21 luminaires unchanged (source 21/21, tris 252/252, meshes %d/%d)"
+            % (ceil["panels"], ceil["trims"]),
+            (ce, ceil["panels"], ceil["trims"], ceil["panelTris"], ceil["trimTris"]),
         )
         c.ok(
             ce
@@ -1002,7 +1029,7 @@ def run():
             "console",
             lambda m: a_console.append(m.text) if m.type == "error" else None,
         )
-        pa.goto(URL + "?plate=A")
+        pa.goto(with_param("plate=A"))
         pa.wait_for_function("window.__mawar && window.__mawar.renderer", timeout=25000)
         pa.wait_for_timeout(700)
         pia = pa.evaluate("() => window.__mawar.plateInfo")
@@ -1118,7 +1145,7 @@ def run():
             "VIS-02E: explicit Variant A flat across floor switch",
         )
         # explicit ?plate=B still resolves to opaque Variant B
-        pa.goto(URL + "?plate=B")
+        pa.goto(with_param("plate=B"))
         pa.wait_for_function("window.__mawar && window.__mawar.renderer", timeout=25000)
         pa.wait_for_timeout(600)
         pib = pa.evaluate("() => window.__mawar.plateInfo")
@@ -1148,7 +1175,7 @@ def run():
         ps = ctxS.new_page()
         s_errors = []
         ps.on("pageerror", lambda e: s_errors.append(str(e)))
-        ps.goto(URL + "?srgb=off")
+        ps.goto(with_param("srgb=off"))
         ps.wait_for_function("window.__mawar && window.__mawar.renderer", timeout=25000)
         ps.wait_for_timeout(600)
         sis = ps.evaluate("() => window.__mawar.surfaceInfo")

@@ -141,18 +141,25 @@ def run():
         page.wait_for_timeout(400)
 
         # walk mode renders continuously; the FIRST real walk frame includes
-        # the ~150-draw shadow pass (mode change invalidates the frozen map).
+        # the shadow pass (mode change invalidates the frozen map).
         # The sky texture's equirect->cube conversion renders six nested
         # 1-draw internal frames on the first walk frame, so real content
-        # frames are the ones with >= 80 GL draws.
+        # frames are the ones with >= 20 GL draws.
+        # PERF-10 documented update: the shadow-pass draw count is lower in
+        # the batched variants (merged wall casters), so assert the shadow
+        # spike as a delta above the steady main-pass frames instead of a
+        # fixed 200-draw threshold; the shadow lifecycle assertion is
+        # equivalent/stronger (it also proves steady frames skip the pass).
         n3 = page.evaluate("() => window.__frameGL.length")
         page.evaluate("() => window.__mawar.setMode('walk')")
         page.wait_for_timeout(300)
         walk_gl = page.evaluate("(n) => window.__frameGL.slice(n)", n3)
-        real_walk = [f for f in walk_gl if f >= 80]
+        real_walk = [f for f in walk_gl if f >= 20]
+        steady_walk = min(real_walk[1:]) if len(real_walk) > 1 else 0
         c.ok(
-            real_walk and real_walk[0] >= 200,
-            "PERF-03: first walk frame re-renders the shadow map (>=200 GL draws)",
+            len(real_walk) >= 2 and real_walk[0] >= steady_walk + 40,
+            "PERF-03: first walk frame re-renders the shadow map (+%d GL draws over steady)"
+            % (real_walk[0] - steady_walk if real_walk else 0),
             walk_gl[:8],
         )
         c.ok(
@@ -176,14 +183,19 @@ def run():
         page.wait_for_timeout(500)
         gl_frames = page.evaluate("(n) => window.__frameGL.slice(n)", n1)
         c.ok(len(gl_frames) >= 1, "PERF-03: a frame is drawn after the switch")
+        # PERF-10 documented update: batched variants reduce the shadow-pass
+        # draw count, so assert the shadow spike relative to the steady
+        # main-pass floor instead of the historical fixed 240-draw threshold.
+        steady_orbit = min(gl_frames[1:]) if len(gl_frames) > 1 else 0
         c.ok(
-            gl_frames and gl_frames[0] >= 240,
-            "PERF-03: first post-switch frame includes the shadow pass (>=240 GL draws)",
+            gl_frames and gl_frames[0] >= steady_orbit + 40,
+            "PERF-03: first post-switch frame includes the shadow pass (+%d GL draws over steady)"
+            % (gl_frames[0] - steady_orbit if gl_frames else 0),
             gl_frames[:3],
         )
         c.ok(
-            gl_frames and all(f < 240 for f in gl_frames[1:]),
-            "PERF-03: later frames skip the shadow pass (<240 GL draws)",
+            gl_frames and all(f < gl_frames[0] - 30 for f in gl_frames[1:]),
+            "PERF-03: later frames skip the shadow pass",
             gl_frames[:6],
         )
 

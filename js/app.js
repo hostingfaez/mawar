@@ -17,6 +17,14 @@ import {
 } from "./furniture.js";
 import { WalkController } from "./walk.js";
 import {
+  BATCH_DEFAULT,
+  parseBatchVariant,
+  createBatchRecorder,
+  addBatchedGeometry,
+  worldBox,
+  translateGeometryWorld,
+} from "./batching.js";
+import {
   FLOOR_FAMILIES,
   PAVER_PERIOD,
   WALL_PERIOD,
@@ -138,6 +146,8 @@ const SHADOW_BOUNDS = { left: -41, right: 41, top: 34.5, bottom: -34.5 };
 const DIAG = (function () {
   let plateVariant = "B";
   let srgb = true;
+  let batch = BATCH_DEFAULT;
+  let batchRaw = null;
   try {
     const q = new URLSearchParams(location.search);
     const p = (q.get("plate") || "").toLowerCase();
@@ -147,16 +157,30 @@ const DIAG = (function () {
       plateVariant = "B";
     }
     if (q.get("srgb") === "off" || q.get("srgb") === "0") srgb = false;
+    /* PERF-10 diagnostic: ?batch=off|floor|zone, read once at init.
+       Plain URL retains Variant A ("off") until explicit owner approval. */
+    batchRaw = q.get("batch");
+    batch = parseBatchVariant(batchRaw);
   } catch (_) {}
-  return { plateVariant: plateVariant, srgb: srgb };
+  return {
+    plateVariant: plateVariant,
+    srgb: srgb,
+    batch: batch,
+    batchRaw: batchRaw,
+  };
 })();
 const PLATE_VARIANT = DIAG.plateVariant;
+/* PERF-10: variant B = whole-floor batching, C = spatial-zone batching.
+   Variant A ("off") is the unmodified accepted geometry path. */
+const BATCH_VARIANT = DIAG.batch;
+const BATCH = createBatchRecorder(BATCH_VARIANT);
 let TEXTURE_INIT_MS = 0;
 
 /* ---------- three basics ---------- */
 let renderer, scene, camera, controls, raycaster;
 const mouse = new THREE.Vector2();
 let floorGroup = null;
+let CURRENT_FLOOR_BATCH = null; // PERF-10 floor-build batching context
 let pickMeshes = [];
 let roomObjs = {}; // id -> { plate, volume, edges, walls, label, color }
 let hoveredId = null;
@@ -291,14 +315,55 @@ function makeOutdoor() {
 
   /* a low distant skyline in soft daylight haze (geometry unchanged) */
   const silhMat = new THREE.MeshBasicMaterial({ color: 0x8794a6 });
-  for (let i = 0; i < 26; i++) {
-    const ang = (i / 26) * Math.PI * 2;
-    const r = 150 + (i % 3) * 22;
-    const w = 14 + (i % 5) * 9;
-    const h = 16 + ((i * 7) % 40);
-    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), silhMat);
-    b.position.set(Math.cos(ang) * r, h / 2 - 0.1, Math.sin(ang) * r);
-    grp.add(b);
+  if (BATCH_VARIANT === "off") {
+    for (let i = 0; i < 26; i++) {
+      const ang = (i / 26) * Math.PI * 2;
+      const r = 150 + (i % 3) * 22;
+      const w = 14 + (i % 5) * 9;
+      const h = 16 + ((i * 7) % 40);
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), silhMat);
+      b.position.set(Math.cos(ang) * r, h / 2 - 0.1, Math.sin(ang) * r);
+      grp.add(b);
+    }
+  } else {
+    /* PERF-10: floor -> one merged skyline; zone -> 8 angular sectors
+       merged separately so walk views keep useful frustum culling. */
+    const t0 = BATCH.mergeMs;
+    const zones = new Map();
+    const sectorArc = (Math.PI * 2) / 8;
+    for (let i = 0; i < 26; i++) {
+      const ang = (i / 26) * Math.PI * 2;
+      const r = 150 + (i % 3) * 22;
+      const w = 14 + (i % 5) * 9;
+      const h = 16 + ((i * 7) % 40);
+      const x = Math.cos(ang) * r;
+      const z = Math.sin(ang) * r;
+      const key =
+        BATCH_VARIANT === "floor"
+          ? "floor"
+          : "sector-" + (Math.floor(ang / sectorArc) % 8);
+      if (!zones.has(key)) zones.set(key, []);
+      zones.get(key).push(worldBox(w, h, w, x, h / 2 - 0.1, z));
+    }
+    const zoneKeys = [];
+    zones.forEach(function (geoms, key) {
+      zoneKeys.push(key);
+      addBatchedGeometry(grp, geoms, silhMat, {
+        castShadow: false,
+        receiveShadow: false,
+        keepMat: true,
+        name: "skyline-" + key,
+        recorder: BATCH,
+        userData: {
+          batchGroup: "outdoor-skyline",
+          batchZone: key,
+          sourceCount: geoms.length,
+        },
+      });
+    });
+    BATCH.outdoor.skylineMeshes = zoneKeys.length;
+    BATCH.outdoor.zones = zoneKeys.sort();
+    BATCH.outdoor.mergeMs = +(BATCH.mergeMs - t0).toFixed(3);
   }
 
   grp.visible = false;
@@ -604,7 +669,6 @@ function initGL() {
   ceilingMesh.add(ceilSlab);
 
   /* recessed luminaires */
-  const panelGeo = new THREE.BoxGeometry(2.2, 0.07, 1.05);
   const panelMat = new THREE.MeshStandardMaterial({
     color: 0xfff6e4,
     emissive: 0xfff0d2,
@@ -613,24 +677,84 @@ function initGL() {
     metalness: 0.0,
     envMapIntensity: 0.4,
   });
-  const trimGeo = new THREE.BoxGeometry(2.5, 0.06, 1.32);
   const trimMat = new THREE.MeshStandardMaterial({
     color: 0xc3ccd8,
     roughness: 0.6,
     metalness: 0.1,
     envMapIntensity: 0.3,
   });
-  for (let ix = -3; ix <= 3; ix++) {
-    for (let iz = -1; iz <= 1; iz++) {
-      const x = ix * 9.2;
-      const z = iz * 10.4;
-      const trim = new THREE.Mesh(trimGeo, trimMat);
-      trim.position.set(x, TOP + 0.02, z);
-      ceilingMesh.add(trim);
-      const panel = new THREE.Mesh(panelGeo, panelMat);
-      panel.position.set(x, TOP - 0.01, z);
-      ceilingMesh.add(panel);
+  if (BATCH_VARIANT === "off") {
+    const panelGeo = new THREE.BoxGeometry(2.2, 0.07, 1.05);
+    const trimGeo = new THREE.BoxGeometry(2.5, 0.06, 1.32);
+    for (let ix = -3; ix <= 3; ix++) {
+      for (let iz = -1; iz <= 1; iz++) {
+        const x = ix * 9.2;
+        const z = iz * 10.4;
+        const trim = new THREE.Mesh(trimGeo, trimMat);
+        trim.position.set(x, TOP + 0.02, z);
+        ceilingMesh.add(trim);
+        const panel = new THREE.Mesh(panelGeo, panelMat);
+        panel.position.set(x, TOP - 0.01, z);
+        ceilingMesh.add(panel);
+      }
     }
+  } else {
+    /* PERF-10: floor -> all 21 trims / 21 panels merged into 2 meshes;
+       zone -> merged per spatial quadrant (4 zones) keeping culling
+       granularity. Geometry, positions, materials and flags unchanged. */
+    const t0 = BATCH.mergeMs;
+    const trimZones = new Map();
+    const panelZones = new Map();
+    for (let ix = -3; ix <= 3; ix++) {
+      for (let iz = -1; iz <= 1; iz++) {
+        const x = ix * 9.2;
+        const z = iz * 10.4;
+        let key = "floor";
+        if (BATCH_VARIANT === "zone") {
+          const xb = x < 0 ? "w" : "e";
+          const zb = z < 0 ? "n" : "s";
+          key = xb + zb;
+        }
+        if (!trimZones.has(key)) trimZones.set(key, []);
+        if (!panelZones.has(key)) panelZones.set(key, []);
+        trimZones.get(key).push(worldBox(2.5, 0.06, 1.32, x, TOP + 0.02, z));
+        panelZones.get(key).push(worldBox(2.2, 0.07, 1.05, x, TOP - 0.01, z));
+      }
+    }
+    const zoneKeys = [];
+    trimZones.forEach(function (geoms, key) {
+      zoneKeys.push(key);
+      addBatchedGeometry(ceilingMesh, geoms, trimMat, {
+        castShadow: false,
+        receiveShadow: false,
+        keepMat: true,
+        name: "ceiling-trim-" + key,
+        recorder: BATCH,
+        userData: {
+          batchGroup: "ceiling-trim",
+          batchZone: key,
+          sourceCount: geoms.length,
+        },
+      });
+    });
+    panelZones.forEach(function (geoms, key) {
+      addBatchedGeometry(ceilingMesh, geoms, panelMat, {
+        castShadow: false,
+        receiveShadow: false,
+        keepMat: true,
+        name: "ceiling-panel-" + key,
+        recorder: BATCH,
+        userData: {
+          batchGroup: "ceiling-panel",
+          batchZone: key,
+          sourceCount: geoms.length,
+        },
+      });
+    });
+    BATCH.ceiling.trimMeshes = trimZones.size;
+    BATCH.ceiling.panelMeshes = panelZones.size;
+    BATCH.ceiling.zones = zoneKeys.sort();
+    BATCH.ceiling.mergeMs = +(BATCH.mergeMs - t0).toFixed(3);
   }
 
   ceilingMesh.visible = false;
@@ -691,7 +815,7 @@ function wallSegments(a, b, doors) {
 /* Build the four perimeter walls of a rect, minus any doorways.
  * doors: { n:[[frac,width]], s:[...], e:[...], w:[...] }
  * Returns the wall AABBs so the walkthrough can collide with them. */
-function buildWalls(group, rect, doors, mat) {
+function buildWalls(group, rect, doors, mat, wallGeoms) {
   const x1 = rect.x1,
     z1 = rect.z1,
     x2 = rect.x2,
@@ -708,6 +832,24 @@ function buildWalls(group, rect, doors, mat) {
     });
   }
 
+  /* PERF-10: colliders and world-scale UVs are always built exactly as
+     before; only the visual mesh creation differs in batch modes. When
+     `wallGeoms` is supplied the box geometry is translated to world
+     space and collected for merging instead of adding a Mesh. */
+  function addWall(geo, x, y, z) {
+    if (wallGeoms) {
+      translateGeometryWorld(geo, x, y, z);
+      wallGeoms.push(geo);
+      return;
+    }
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.userData.keepMat = true;
+    m.castShadow = true;
+    m.receiveShadow = true;
+    group.add(m);
+  }
+
   /* north / south run along x */
   [
     ["n", z1 + T / 2],
@@ -719,12 +861,7 @@ function buildWalls(group, rect, doors, mat) {
       const len = s[1] - s[0];
       const geo = new THREE.BoxGeometry(len, WALL_H, T);
       applyBoxWorldUV(geo, len, WALL_H, T, WALL_PERIOD);
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set((s[0] + s[1]) / 2, hy, z);
-      m.userData.keepMat = true;
-      m.castShadow = true;
-      m.receiveShadow = true;
-      group.add(m);
+      addWall(geo, (s[0] + s[1]) / 2, hy, z);
       if (WALL_COLLISION)
         colliders.push({
           x1: s[0],
@@ -746,12 +883,7 @@ function buildWalls(group, rect, doors, mat) {
       const len = s[1] - s[0];
       const geo = new THREE.BoxGeometry(T, WALL_H, len);
       applyBoxWorldUV(geo, T, WALL_H, len, WALL_PERIOD);
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(x, hy, (s[0] + s[1]) / 2);
-      m.userData.keepMat = true;
-      m.castShadow = true;
-      m.receiveShadow = true;
-      group.add(m);
+      addWall(geo, x, hy, (s[0] + s[1]) / 2);
       if (WALL_COLLISION)
         colliders.push({
           x1: x - T / 2,
@@ -789,17 +921,24 @@ function buildWallAccents(group, rect, doors, color) {
   const y = PLATE_H + WALL_H * 0.72;
   const th = WALL_H * 0.13;
   const mat = accentMat(color);
+  let count = 0;
 
   function doorList(side) {
     return ((doors && doors[side]) || []).map(function (t) {
       return [t[0], t[1]];
     });
   }
+  /* PERF-10: transparent accent bands are deliberately left unbatched in
+     every variant. Merging them changed three.js transparent sort order
+     where bands of adjacent rooms/jambs overlap, which altered blended
+     colours in matched captures (see evidence session04c parity).
+     Keeping the original meshes preserves the accepted appearance. */
   function add(x, y0, z, w, d) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, th, d), mat);
     m.position.set(x, y, z);
     m.userData.keepMat = true; // shared ACCENT_MATS — never dispose (PERF-05)
     group.add(m);
+    count++;
   }
   /* The band runs from the shared wall boundary to 0.0175 m past the
      room-facing face. The old T+0.035 band, centred on the wall
@@ -825,6 +964,7 @@ function buildWallAccents(group, rect, doors, color) {
       add(pair[1], y, (sg[0] + sg[1]) / 2, bandD, sg[1] - sg[0]);
     });
   });
+  return count;
 }
 
 /* mural materials are shared per seed and never disposed (PERF-05) */
@@ -1216,11 +1356,59 @@ function makeRoom(room) {
   /* perimeter walls with doorways cut out */
   const worldRect = { x1: x1, z1: z1, x2: x2, z2: z2 };
   const parsedDoors = parseDoors(room.doors, worldRect);
-  const wallCols = buildWalls(group, worldRect, parsedDoors, wallMat());
+  const fb = CURRENT_FLOOR_BATCH;
+  let wallCols;
+  if (!fb) {
+    /* Variant A: unmodified accepted geometry path */
+    wallCols = buildWalls(group, worldRect, parsedDoors, wallMat());
+  } else if (fb.variant === "floor") {
+    /* Variant B: collect every wall segment for one per-floor merge */
+    const before = fb.wallFloorGeoms.length;
+    wallCols = buildWalls(
+      group,
+      worldRect,
+      parsedDoors,
+      wallMat(),
+      fb.wallFloorGeoms,
+    );
+    fb.wallSource += fb.wallFloorGeoms.length - before;
+  } else {
+    /* Variant C: merge this room's walls into one room-bounded mesh */
+    const geoms = [];
+    wallCols = buildWalls(group, worldRect, parsedDoors, wallMat(), geoms);
+    fb.wallSource += geoms.length;
+    if (geoms.length) {
+      const meshes = addBatchedGeometry(group, geoms, wallMat(), {
+        castShadow: true,
+        receiveShadow: true,
+        keepMat: true,
+        name: "walls-room-" + room.id,
+        recorder: BATCH,
+        userData: {
+          batchGroup: "walls",
+          roomId: room.id,
+          sourceCount: geoms.length,
+        },
+      });
+      fb.wallMeshes += meshes.length;
+      fb.wallZones += 1;
+    }
+  }
 
-  /* cheer the place up: a coloured band along the walls plus art */
+  /* cheer the place up: a coloured band along the walls plus art.
+     Transparency note: accent bands stay unbatched in all variants to
+     preserve transparent sort order/appearance (see buildWallAccents). */
   const accentHex = TYPE_META[room.type].color;
-  buildWallAccents(group, worldRect, parsedDoors, accentHex);
+  const accentCount = buildWallAccents(
+    group,
+    worldRect,
+    parsedDoors,
+    accentHex,
+  );
+  if (fb) {
+    fb.accentSource += accentCount;
+    fb.accentMeshes += accentCount;
+  }
   mountMurals(
     group,
     worldRect,
@@ -1312,6 +1500,25 @@ function buildFloor(floor) {
 
   applyWallState(mode);
   floorGroup = new THREE.Group();
+
+  /* PERF-10: per-floor batching context (null in Variant A). Temporary
+     geometry arrays live only for this synchronous build and are cleared
+     as soon as the merged meshes are created. */
+  const floorBatch =
+    BATCH_VARIANT === "off"
+      ? null
+      : {
+          variant: BATCH_VARIANT,
+          wallFloorGeoms: [],
+          wallSource: 0,
+          wallMeshes: 0,
+          accentSource: 0,
+          accentMeshes: 0,
+          wallZones: 0,
+          accentZones: 0,
+          mergeMs0: BATCH.mergeMs,
+        };
+  CURRENT_FLOOR_BATCH = floorBatch;
 
   /* keep-out zones: stair cores, in world space — plus the approach in
      front of every core doorway, so furniture on the neighbouring side
@@ -1434,10 +1641,49 @@ function buildFloor(floor) {
       z2: wz(c.x[3]),
     };
     const coreGroup = new THREE.Group();
-    colliders.push.apply(
-      colliders,
-      buildWalls(coreGroup, rect, parseDoors(c.doors, rect), wallMat()),
-    );
+    const coreDoors = parseDoors(c.doors, rect);
+    if (!floorBatch) {
+      colliders.push.apply(
+        colliders,
+        buildWalls(coreGroup, rect, coreDoors, wallMat()),
+      );
+    } else if (floorBatch.variant === "floor") {
+      const before = floorBatch.wallFloorGeoms.length;
+      colliders.push.apply(
+        colliders,
+        buildWalls(
+          coreGroup,
+          rect,
+          coreDoors,
+          wallMat(),
+          floorBatch.wallFloorGeoms,
+        ),
+      );
+      floorBatch.wallSource += floorBatch.wallFloorGeoms.length - before;
+    } else {
+      const geoms = [];
+      colliders.push.apply(
+        colliders,
+        buildWalls(coreGroup, rect, coreDoors, wallMat(), geoms),
+      );
+      floorBatch.wallSource += geoms.length;
+      if (geoms.length) {
+        const meshes = addBatchedGeometry(coreGroup, geoms, wallMat(), {
+          castShadow: true,
+          receiveShadow: true,
+          keepMat: true,
+          name: "walls-core-" + c.id,
+          recorder: BATCH,
+          userData: {
+            batchGroup: "walls",
+            coreId: c.id,
+            sourceCount: geoms.length,
+          },
+        });
+        floorBatch.wallMeshes += meshes.length;
+        floorBatch.wallZones += 1;
+      }
+    }
 
     /* the flight is walked *on*, not into — so it registers no colliders */
     const sb = createBuilder({ collide: false });
@@ -1462,6 +1708,54 @@ function buildFloor(floor) {
     });
     stairSurfaces.push(L);
   });
+
+  /* PERF-10 Variant B: add the per-floor merged wall mesh, then release
+     the temporary geometry array. (Accent bands stay unbatched — see
+     buildWallAccents for the transparent-sorting trade-off.) */
+  if (floorBatch && floorBatch.variant === "floor") {
+    if (floorBatch.wallFloorGeoms.length) {
+      const meshes = addBatchedGeometry(
+        floorGroup,
+        floorBatch.wallFloorGeoms,
+        wallMat(),
+        {
+          castShadow: true,
+          receiveShadow: true,
+          keepMat: true,
+          name: "walls-floor-" + floor.id,
+          recorder: BATCH,
+          userData: {
+            batchGroup: "walls",
+            floorId: floor.id,
+            sourceCount: floorBatch.wallFloorGeoms.length,
+          },
+        },
+      );
+      floorBatch.wallMeshes += meshes.length;
+      floorBatch.wallZones += 1;
+    }
+    floorBatch.wallFloorGeoms = [];
+  }
+
+  if (floorBatch) {
+    const fstat = {
+      floorId: floor.id,
+      wallSource: floorBatch.wallSource,
+      wallMeshes: floorBatch.wallMeshes,
+      accentSource: floorBatch.accentSource,
+      accentMeshes: floorBatch.accentMeshes,
+      accentBatched: false,
+      accentBatchingReason: "transparent-sorting-parity",
+      sourceStaticMeshes: floorBatch.wallSource + floorBatch.accentSource,
+      batchedStaticMeshes: floorBatch.wallMeshes + floorBatch.accentMeshes,
+      wallZones: floorBatch.wallZones,
+      accentZones: floorBatch.accentZones,
+      mergeMs: +(BATCH.mergeMs - floorBatch.mergeMs0).toFixed(3),
+    };
+    BATCH.floor = fstat;
+    BATCH.floors[floor.id] = fstat;
+    CURRENT_FLOOR_BATCH = null;
+  }
 
   /* Wi-Fi APs + CCTV cameras around the floor */
   placeInfra(floorGroup, floor);
@@ -2526,6 +2820,33 @@ function plateInfoSnapshot() {
   };
 }
 
+function batchInfoSnapshot() {
+  const clone = function (v) {
+    return JSON.parse(JSON.stringify(v));
+  };
+  return {
+    variant: BATCH_VARIANT,
+    defaultVariant: BATCH_DEFAULT,
+    productionDefault: BATCH_DEFAULT,
+    diagnosticOverrides: true,
+    diagnosticOnly: true,
+    requestedBatch: DIAG.batchRaw,
+    readOnce: true,
+    mergeCalls: BATCH.mergeCalls,
+    mergeMs: +BATCH.mergeMs.toFixed(3),
+    mergedSourceGeometries: BATCH.mergedSourceGeometries,
+    mergedMeshes: BATCH.mergedMeshes,
+    sourceMeshesReplaced: BATCH.sourceMeshesReplaced,
+    incompatibleGroups: BATCH.incompatibleGroups,
+    fallbackMeshes: BATCH.fallbackMeshes,
+    accentBatching: BATCH.accentBatching,
+    ceiling: clone(BATCH.ceiling),
+    outdoor: clone(BATCH.outdoor),
+    floor: clone(BATCH.floor),
+    floors: clone(BATCH.floors),
+  };
+}
+
 function envInfoSnapshot() {
   return {
     eligible: ENV_STATE.eligible,
@@ -2626,6 +2947,10 @@ async function init() {
       },
       get plateInfo() {
         return plateInfoSnapshot();
+      },
+      /* PERF-10 diagnostics (read-only snapshot for tests/evidence) */
+      get batchInfo() {
+        return batchInfoSnapshot();
       },
       /* diagnostics/tests: forget the last stair zone so the next
          trigger entry always shows the prompt */

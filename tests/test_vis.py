@@ -109,6 +109,7 @@ SCENE_CHECK = r"""() => {
     envMissing,
     wall, plate, slab, ceiling, panel, trim, furn,
     skylines, groundPlane,
+    batchInfo: m.batchInfo ? JSON.parse(JSON.stringify(m.batchInfo)) : null,
     programs: m.renderer.info.programs ? m.renderer.info.programs.length : null,
   };
 }"""
@@ -369,13 +370,24 @@ def run():
             "VIS-01: furniture per-material envMapIntensity applied",
             f,
         )
+        # PERF-10: the batched diagnostic variants merge the 26 skyline
+        # source blocks into 1 (floor) or 8 (zone) meshes with identical
+        # total geometry (26 x 12 = 312 tris); source count is tracked in
+        # batchInfo. The default plain URL keeps the 26 separate meshes.
+        sbi = sc.get("batchInfo") or {}
+        svariant = sbi.get("variant", "off")
+        expected_skyline_meshes = (
+            26 if svariant == "off" else sbi["outdoor"]["skylineMeshes"]
+        )
         c.ok(
-            sc["skylines"] == 26
+            sc["skylines"] == expected_skyline_meshes
+            and sbi.get("outdoor", {}).get("skylineBlocks") == 26
             and sc["groundPlane"]
             and sc["groundPlane"]["w"] == 620
             and sc["groundPlane"]["h"] == 620,
-            "VIS-01: exterior environment geometry preserved (26 skyline blocks + 620 m ground)",
-            (sc["skylines"], sc["groundPlane"]),
+            "VIS-01: exterior environment geometry preserved (26 skyline source blocks -> %d meshes + 620 m ground)"
+            % sc["skylines"],
+            (sc["skylines"], svariant, sc["groundPlane"]),
         )
 
         # walk sky/background + env identity preserved
@@ -550,8 +562,15 @@ def run():
             "() => window.__visFrames.map((f) => ({ gl: f.gl, dur: +f.dur.toFixed(1) }))"
         )
         gls = [f["gl"] for f in frames]
+        # PERF-10 documented update: merged wall casters reduce the shadow
+        # pass draw count in the batched diagnostic variants, so assert the
+        # shadow spike relative to steady main-pass frames (equivalent
+        # lifecycle coverage, no fixed 240-draw assumption).
+        steady_floor = min(gls[1:]) if len(gls) > 1 else 0
         c.ok(
-            len(gls) >= 2 and gls[0] >= 240 and all(g < 240 for g in gls[1:]),
+            len(gls) >= 2
+            and gls[0] >= steady_floor + 30
+            and all(g < gls[0] - 20 for g in gls[1:]),
             "SHADOW-01: invalidation still renders the shadow pass once per floor switch",
             gls[:8],
         )
@@ -573,10 +592,14 @@ def run():
             "() => { window.__visFrames.length = 0; window.__mawar.setMode('walk'); }"
         )
         page.wait_for_timeout(250)
-        wf = page.evaluate("() => window.__visFrames.slice(0, 8).map((f) => f.gl)")
-        real_walk = [g for g in wf if g >= 80]
+        wf = page.evaluate("() => window.__visFrames.slice(0, 12).map((f) => f.gl)")
+        # PERF-10 documented update: lower content-frame filter (batched
+        # variants have steady walk main-pass draw counts below the old 80
+        # threshold) and assert the shadow spike as a delta over steady.
+        real_walk = [g for g in wf if g >= 20]
+        steady_walk = min(real_walk[1:]) if len(real_walk) > 1 else 0
         c.ok(
-            real_walk and real_walk[0] >= 200,
+            len(real_walk) >= 2 and real_walk[0] >= steady_walk + 30,
             "SHADOW-01: mode switch still invalidates the frozen shadow map",
             wf[:8],
         )

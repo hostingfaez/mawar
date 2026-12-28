@@ -21,12 +21,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
+import helpers
 import test_aud01_escape
 import test_aud02_fallback
 import test_aud03_contrast
 import test_aud05_dialog
 import test_collision
 import test_perf
+import test_perf10
 import test_stairs
 import test_vis
 import test_vis02
@@ -41,9 +43,19 @@ MODULES = [
     test_perf,
     test_vis,
     test_vis02,
+    test_perf10,
 ]
 
 HOST, PORT = "127.0.0.1", 8177
+BASE_URL = "http://%s:%d/" % (HOST, PORT)
+# PERF-10: --variants runs the complete suite against each supported
+# rendering path (A/B/C). The default invocation still runs the plain
+# URL (accepted Variant A baseline) only.
+VARIANT_PASSES = [
+    ("A ?batch=off", BASE_URL + "?batch=off"),
+    ("B ?batch=floor", BASE_URL + "?batch=floor"),
+    ("C ?batch=zone", BASE_URL + "?batch=zone"),
+]
 
 
 def server_running():
@@ -74,38 +86,58 @@ def main():
                 proc.terminate()
             sys.exit(2)
 
-    results = []
+    all_variants = "--variants" in sys.argv[1:]
+    passes = VARIANT_PASSES if all_variants else [("default", helpers.URL)]
+    all_failed = 0
+    all_total = 0
     try:
-        for mod in MODULES:
-            print("\n=== %s ===" % mod.__name__)
-            try:
-                results.append((mod.__name__, mod.run()))
-            except Exception as e:  # noqa: BLE001
-                import traceback
+        for pass_label, pass_url in passes:
+            if all_variants:
+                print("\n########## VARIANT PASS: %s ##########" % pass_label)
+            helpers.URL = pass_url
+            for mod in MODULES:
+                if hasattr(mod, "URL"):
+                    mod.URL = pass_url
+            results = []
+            for mod in MODULES:
+                print("\n=== %s ===" % mod.__name__)
+                try:
+                    results.append((mod.__name__, mod.run()))
+                except Exception as e:  # noqa: BLE001
+                    import traceback
 
-                traceback.print_exc()
-                results.append(
-                    (
-                        mod.__name__,
-                        type("X", (), {"passed": False, "failures": [str(e)]}),
+                    traceback.print_exc()
+                    results.append(
+                        (
+                            mod.__name__,
+                            type("X", (), {"passed": False, "failures": [str(e)]}),
+                        )
                     )
-                )
+            print("\n================ SUMMARY (%s) ================" % pass_label)
+            failed = 0
+            for name, chk in results:
+                status = "PASS" if chk.passed else "FAIL"
+                print("%-28s %s" % (name, status))
+                if not chk.passed:
+                    failed += 1
+                    for f in getattr(chk, "failures", []):
+                        print("    - %s" % f)
+            total = len(results)
+            print(
+                "%d/%d test modules passed (%s)" % (total - failed, total, pass_label)
+            )
+            all_failed += failed
+            all_total += total
     finally:
         if proc:
             proc.terminate()
 
-    print("\n================ SUMMARY ================")
-    failed = 0
-    for name, chk in results:
-        status = "PASS" if chk.passed else "FAIL"
-        print("%-28s %s" % (name, status))
-        if not chk.passed:
-            failed += 1
-            for f in getattr(chk, "failures", []):
-                print("    - %s" % f)
-    total = len(results)
-    print("%d/%d test modules passed" % (total - failed, total))
-    sys.exit(1 if failed else 0)
+    if all_variants:
+        print(
+            "\nTOTAL across %d variant passes: %d/%d test module runs passed"
+            % (len(passes), all_total - all_failed, all_total)
+        )
+    sys.exit(1 if all_failed else 0)
 
 
 if __name__ == "__main__":
