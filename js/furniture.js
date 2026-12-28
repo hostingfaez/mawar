@@ -300,6 +300,19 @@ export function createBuilder(opts) {
       bin(k).push(g);
     },
 
+    /** Register an explicit collision footprint without adding visual
+     *  geometry (used when a realistic multi-part table/leg assembly must
+     *  preserve the original solid table footprint for the walker). */
+    block(x, z, w, d) {
+      if (!collide || !(w > 0) || !(d > 0)) return;
+      colliders.push({
+        x1: x - w / 2,
+        z1: z - d / 2,
+        x2: x + w / 2,
+        z2: z + d / 2,
+      });
+    },
+
     /** AABBs collected for the walkthrough collision system */
     colliders() {
       return colliders;
@@ -735,7 +748,10 @@ function fillSeminar(B, rect, n, keep, roomName) {
     const cz = zStart + pitchZ * (row + 0.5);
     for (let c = 0; c < cols; c++) {
       const cx = r.x1 + pitchX * (c + 0.5);
-      if (free(cx, cz, 0.3, 0.3, keep)) taskChair(B, cx, cz, Math.PI);
+      /* presentation screen is on the north wall (-z); chairs face north
+         toward it (facing convention: a=0 -> (0,-1)). The previous PI
+         angle faced every seminar chair south, away from the screen. */
+      if (free(cx, cz, 0.3, 0.3, keep)) taskChair(B, cx, cz, 0);
     }
   }
 }
@@ -752,8 +768,29 @@ function fillConference(B, rect, n, keep) {
   const tw = Math.min(W * 0.62, 5.6);
   const td = Math.min(D * 0.34, 2.0);
   if (!free(cx, cz, tw / 2, td / 2, keep)) return;
-  B.box("wood", tw, 0.76, td, cx, 0.38, cz, 0);
-  B.box("metal", tw - 0.9, 0.62, td - 0.7, cx, 0.31, cz, 0);
+  /* Realistic boardroom table: thin tabletop + under-top apron + trestle
+     legs and feet, leaving legroom instead of a solid block. The original
+     table footprint (tw x td) stays blocked for the walker via block(). */
+  B.box("wood", tw, 0.07, td, cx, 0.725, cz, 0, false); // top 0.69..0.76
+  B.box("wood", tw - 0.4, 0.09, 0.12, cx, 0.655, cz, 0, false); // apron
+  const supportXs = [cx - tw / 2 + 0.95, cx + tw / 2 - 0.95];
+  supportXs.forEach(function (sx) {
+    [-1, 1].forEach(function (sz) {
+      B.box(
+        "wood",
+        0.14,
+        0.7,
+        0.14,
+        sx,
+        0.35,
+        cz + sz * (td / 2 - 0.28),
+        0,
+        false,
+      );
+    });
+    B.box("metal", 0.1, 0.06, td - 0.5, sx, 0.03, cz, 0, false); // foot rail
+  });
+  B.block(cx, cz, tw, td);
 
   const count = n || 12;
   const perSide = Math.max(2, Math.floor(count / 2) - 1);
@@ -761,10 +798,12 @@ function fillConference(B, rect, n, keep) {
   for (let i = 0; i < perSide; i++) {
     const t = perSide === 1 ? 0.5 : i / (perSide - 1);
     const x = cx - along / 2 + along * t;
+    /* north-side chairs face south (+z) into the table: a=PI; south-side
+       chairs face north (-z): a=0 (previous angles faced outward). */
     if (free(x, cz - td / 2 - 0.62, 0.3, 0.3, keep))
-      taskChair(B, x, cz - td / 2 - 0.62, 0);
+      taskChair(B, x, cz - td / 2 - 0.62, Math.PI);
     if (free(x, cz + td / 2 + 0.62, 0.3, 0.3, keep))
-      taskChair(B, x, cz + td / 2 + 0.62, Math.PI);
+      taskChair(B, x, cz + td / 2 + 0.62, 0);
   }
   if (free(cx - tw / 2 - 0.62, cz, 0.3, 0.3, keep))
     taskChair(B, cx - tw / 2 - 0.62, cz, Math.PI / 2);
@@ -845,39 +884,63 @@ function fillStorage(B, rect, keep) {
     D = r.z2 - r.z1;
   if (W < 2 || D < 2) return;
 
-  /* storage cabinets along the east wall */
+  /* Storage cabinets flush along the east wall (inner wall face is
+     rect.x2 - 0.14). Correct orientation: depth (0.52) along x into the
+     room, width (1.06) along z; a slightly wider wood top cap overlaps the
+     body top so no faces are exactly coplanar (fixes the z-fighting strip
+     from the old same-width wood band intersecting the body). */
   const cabN = Math.max(1, Math.min(4, Math.floor(D / 1.6)));
+  const cabX = rect.x2 - 0.14 - 0.3;
   for (let i = 0; i < cabN; i++) {
     const cz = r.z1 + (D / cabN) * (i + 0.5);
-    const cx = r.x2 - 0.55;
-    if (!free(cx, cz, 0.4, 0.9, keep)) continue;
-    B.box("part", 1.1, 1.95, 0.55, cx, 0.975, cz, 0);
-    B.box("wood", 1.1, 0.05, 0.56, cx, 1.32, cz, 0);
+    if (!free(cabX, cz, 0.4, 0.62, keep)) continue;
+    B.box("part", 0.52, 1.86, 1.06, cabX, 0.93, cz, 0);
+    B.box("wood", 0.56, 0.08, 1.12, cabX, 1.88, cz, 0, false);
   }
 
-  /* long staging tables in the middle */
+  /* Realistic staging tables: thin wood top, metal legs and end rails
+     with clear legroom instead of a solid block; the original 2.4 x 0.8
+     table footprint stays blocked for the walker via block(). */
   const tables = Math.max(1, Math.min(3, Math.floor(W / 3.4)));
   for (let i = 0; i < tables; i++) {
     const cx = r.x1 + (W / tables) * (i + 0.5);
     const cz = (r.z1 + r.z2) / 2;
     if (!free(cx, cz, 1.4, 0.7, keep)) continue;
-    B.box("wood", 2.4, 0.75, 0.8, cx, 0.375, cz, 0);
-    B.box("metal", 2.1, 0.62, 0.55, cx, 0.31, cz, 0);
-    /* a couple of chairs behind each table */
-    if (free(cx, cz + 1.1, 0.3, 0.3, keep)) taskChair(B, cx, cz + 1.1, Math.PI);
+    B.box("wood", 2.4, 0.06, 0.8, cx, 0.73, cz, 0, false); // top 0.70..0.76
+    [-1, 1].forEach(function (sx) {
+      [-1, 1].forEach(function (sz) {
+        B.box(
+          "metal",
+          0.06,
+          0.72,
+          0.06,
+          cx + sx * 1.05,
+          0.36,
+          cz + sz * 0.32,
+          0,
+          false,
+        );
+      });
+      B.box("metal", 2.1, 0.04, 0.04, cx, 0.62, cz + sx * 0.32, 0, false);
+    });
+    B.block(cx, cz, 2.4, 0.8);
+    /* chairs behind each table face north toward the table (a=0);
+       the old PI angle faced them away from the staging table. */
+    if (free(cx, cz + 1.1, 0.3, 0.3, keep)) taskChair(B, cx, cz + 1.1, 0);
     if (free(cx - 0.7, cz + 1.1, 0.3, 0.3, keep))
-      taskChair(B, cx - 0.7, cz + 1.1, Math.PI);
+      taskChair(B, cx - 0.7, cz + 1.1, 0);
     if (free(cx + 0.7, cz + 1.1, 0.3, 0.3, keep))
-      taskChair(B, cx + 0.7, cz + 1.1, Math.PI);
+      taskChair(B, cx + 0.7, cz + 1.1, 0);
   }
 
-  /* spare stacked chairs along the west side */
+  /* spare chairs aligned along the west wall (inner wall face is
+     rect.x1 + 0.14), facing east into the room (a=PI/2). */
   const chairs = Math.max(1, Math.min(3, Math.floor(D / 1.4)));
+  const spareX = rect.x1 + 0.14 + 0.4;
   for (let i = 0; i < chairs; i++) {
     const cz = r.z1 + (D / chairs) * (i + 0.5);
-    const cx = r.x1 + 0.45;
-    if (!free(cx, cz, 0.3, 0.3, keep)) continue;
-    taskChair(B, cx, cz, Math.PI / 2);
+    if (!free(spareX, cz, 0.3, 0.3, keep)) continue;
+    taskChair(B, spareX, cz, Math.PI / 2);
   }
 }
 
@@ -936,23 +999,27 @@ export function furnishRoom(B, room, rect, keep) {
         keep: keep,
         screenKey: "screenLab",
       });
-      // rack bank on the west side of the north zone
-      const rackZone = {
-        x1: rect.x1,
-        z1: rect.z1,
-        x2: rect.x1 + (rect.x2 - rect.x1) * 0.55,
-        z2: split,
-      };
-      fillRacks(B, rackZone, f.racks || 4, "server", keep);
-      // video wall
+      // Four server racks along the west wall, north of the west doorway,
+      // fronts facing east into the room: clear of the central operator
+      // sightline to the north-wall Grafana video wall, with side gaps for
+      // access and full door clearance preserved.
+      const rackCount = f.racks || 4;
+      const rackX = rect.x1 + 0.14 + 0.34 + 0.625; // rear wall clearance
+      const rackStartZ = rect.z1 + 1.8;
+      for (let ri = 0; ri < rackCount; ri++) {
+        serverRack(B, rackX, rackStartZ + ri * 2.0, Math.PI / 2);
+      }
+      // video wall: 1.8 m tall centred at 1.65 m -> spans 0.75..2.55 m,
+      // clearing the 2.7 m ceiling (previous 2.4 m tall at y=1.85 reached
+      // 3.05 m, clipping through the ceiling slab).
       const bw = Math.min(7.5, (rect.x2 - rect.x1) * 0.62);
       B.box(
         "boardDash",
         bw,
-        2.4,
+        1.8,
         0.16,
         (rect.x1 + rect.x2) / 2,
-        1.85,
+        1.65,
         rect.z1 + 0.18,
         0,
       );

@@ -28,6 +28,7 @@ import test_aud03_contrast
 import test_aud05_dialog
 import test_chairs
 import test_collision
+import test_furniture_fixes
 import test_perf
 import test_perf10
 import test_stairs
@@ -41,6 +42,7 @@ MODULES = [
     test_aud05_dialog,
     test_chairs,
     test_collision,
+    test_furniture_fixes,
     test_stairs,
     test_perf,
     test_vis,
